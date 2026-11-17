@@ -128,11 +128,12 @@ directory of a checkout)" common))
   "Return the local branch names of the repository at ROOT.
 With REMOTE non-nil, return remote-tracking branch names without their
 remote, instead."
-  (split-string (agent-shell-deck-worktree--git-ok
-                 root "for-each-ref"
-                 (if remote "--format=%(refname:lstrip=3)" "--format=%(refname:lstrip=2)")
-                 (if remote "refs/remotes" "refs/heads"))
-                "\n" t))
+  (remove "HEAD"                         ; origin/HEAD is a pointer, not a branch
+          (split-string (agent-shell-deck-worktree--git-ok
+                         root "for-each-ref"
+                         (if remote "--format=%(refname:lstrip=3)" "--format=%(refname:lstrip=2)")
+                         (if remote "refs/remotes" "refs/heads"))
+                        "\n" t)))
 
 (defun agent-shell-deck-worktree--worktrees (root)
   "Return the existing worktree roots of the repository at ROOT, main first.
@@ -257,10 +258,13 @@ changes are not carried over; the number left behind is reported."
 ;;;###autoload
 (defun agent-shell-deck-worktree-remove (path)
   "Remove the linked worktree at PATH after confirmation.
-Sessions running in it are listed in the confirmation and killed first.
-The main worktree is never removed.  Uses `git worktree remove' without
---force, so Git refuses to remove a worktree with modified or untracked
-files, and nothing is changed.  The branch is kept.
+The main worktree is never removed.  A worktree with modified or
+untracked files is refused before anything happens, including files
+agents leave behind such as agent-shell transcripts; commit, move or
+delete them first.  Otherwise, the sessions running in the worktree are
+named in the confirmation and killed, and `git worktree remove' runs
+without --force.  Files ignored by Git are deleted with the worktree.
+The branch is kept.
 
 Interactively, PATH is the worktree of the session at point, or read."
   (interactive (list (agent-shell-deck-worktree--read-path)))
@@ -269,8 +273,17 @@ Interactively, PATH is the worktree of the session at point, or read."
          (sessions (agent-shell-deck-worktree--sessions-in path)))
     (when (file-equal-p path root)
       (user-error "Refusing to remove the main worktree %s" (abbreviate-file-name root)))
+    (unless (member path (agent-shell-deck-worktree--worktrees root))
+      (user-error "Not a worktree of %s: %s" (abbreviate-file-name root)
+                  (abbreviate-file-name path)))
+    ;; Check before killing sessions: Git would refuse anyway, and the
+    ;; sessions must survive a refusal.
+    (let ((dirty (agent-shell-deck-worktree--uncommitted path)))
+      (when (> dirty 0)
+        (user-error "Worktree %s has %d modified or untracked file%s; nothing was changed"
+                    (abbreviate-file-name path) dirty (if (= dirty 1) "" "s"))))
     (when (yes-or-no-p
-           (format "Remove worktree %s (its branch is kept)%s? "
+           (format "Remove worktree %s (branch kept, ignored files deleted)%s? "
                    (abbreviate-file-name path)
                    (if sessions
                        (format ", killing session%s %s" (if (cdr sessions) "s" "")

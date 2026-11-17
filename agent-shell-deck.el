@@ -27,21 +27,25 @@
 ;;; Commentary:
 
 ;; agent-shell-deck supervises several concurrent agent-shell sessions:
-;; a dashboard listing every session with its state and a record of
-;; which sessions need you.
+;; a dashboard listing every session with its state, a record of which
+;; sessions need you, an optional tab-bar workspace, and Git worktree
+;; support for running agents on separate checkouts.  It is a frontend
+;; only: agents and ACP stay in agent-shell.
 ;;
 ;; This file holds the session model, event tracking, attention
 ;; bookkeeping and the commands shared by the dashboard and the
 ;; workspace.  Entry points:
 ;;
-;;   `agent-shell-deck'            open the dashboard
-;;   `agent-shell-deck-next'       visit the next session needing you
-;;   `agent-shell-deck-mode'       global tracking mode (enabled by the
-;;                                 dashboard on demand)
+;;   `agent-shell-deck'               open the dashboard
+;;   `agent-shell-deck-workspace'     switch to the workspace tab
+;;   `agent-shell-deck-next'          visit the next session needing you
+;;   `agent-shell-deck-worktree-new'  start an agent in a new worktree
+;;   `agent-shell-deck-command-map'   prefix map to bind to a key
+;;   `agent-shell-deck-mode'          global tracking mode
 ;;
 ;; The state model and acknowledgement rules are described in the
 ;; docstrings of `agent-shell-deck-session-state' and
-;; `agent-shell-deck-acknowledge-on-visit'.
+;; `agent-shell-deck-acknowledge-on-visit', and in README.md.
 
 ;;; Code:
 
@@ -504,10 +508,23 @@ burst of agent events.")
     (setq agent-shell-deck--update-timer
           (run-at-time 0 nil #'agent-shell-deck--run-update))))
 
+(defun agent-shell-deck--prune-location-cache (sessions)
+  "Forget cached locations of directories no session in SESSIONS uses.
+Keeps the cache bounded in long-lived Emacs sessions, and lets a
+directory's location be recomputed once it is in use again."
+  (let ((live (mapcar (lambda (s) (file-name-as-directory
+                                   (expand-file-name (agent-shell-deck-session-directory s))))
+                      sessions)))
+    (maphash (lambda (directory _)
+               (unless (member directory live)
+                 (remhash directory agent-shell-deck--location-cache)))
+             agent-shell-deck--location-cache)))
+
 (defun agent-shell-deck--run-update ()
   "Run `agent-shell-deck-update-functions' with fresh session snapshots."
   (setq agent-shell-deck--update-timer nil)
   (let ((sessions (agent-shell-deck-sessions)))
+    (agent-shell-deck--prune-location-cache sessions)
     (agent-shell-deck--update-mode-line sessions)
     (run-hook-wrapped
      'agent-shell-deck-update-functions

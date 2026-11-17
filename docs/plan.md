@@ -36,7 +36,8 @@ commit.
    integration tests with real agent-shell and the mock agent.
 2. **Workspace** -- tab, sidebar, main-area display, tiling.  Tests: tab
    creation/reuse/cleanup, sidebar window parameters, tiling layout,
-   focus, multiple frames.
+   focus.  (Multiple frames and GUI focus are not testable in batch and
+   remain untested.)
 3. **Worktrees and attention polish** -- worktree create/remove/launch,
    Magit or vc-dir hand-off, next-attention navigation, mode-line
    indicator, notifications.  Tests: git command construction against
@@ -60,4 +61,4 @@ commit.
 - [x] Phase 1 (core and dashboard)
 - [x] Phase 2 (workspace)
 - [x] Phase 3 (worktrees; attention navigation, mode line and notifications landed in phase 1)
-- [ ] Phase 4
+- [x] Phase 4 (hardening and packaging)

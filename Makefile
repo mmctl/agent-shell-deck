@@ -28,7 +28,7 @@ compile: clean
 	$(BATCH) --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile $(SRCS)
 
 checkdoc:
-	$(BATCH) --eval '(dolist (f command-line-args-left) (checkdoc-file f))' $(SRCS)
+	$(BATCH) --eval '(progn (dolist (f command-line-args-left) (checkdoc-file f)) (setq command-line-args-left nil) (when (get-buffer "*Warnings*") (kill-emacs 1)))' $(SRCS)
 
 package-lint:
 	$(BATCH) -l package-lint -l package-lint-offline \

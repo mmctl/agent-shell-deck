@@ -47,6 +47,7 @@ change supervision state.
 | `(:session :title)` in that state | no public title accessor; the `session-title-changed` event only reports changes after we subscribe | title column is empty |
 | `(:client :process)` in that state | no event reports the agent process exiting while idle | an exited agent is shown as ready |
 | `agent-shell-viewport--shell-buffer` | the public `agent-shell-shell-buffer` falls back to some shell of the current project (calling `agent-shell-cwd-function`) when a viewport has no shell; this runs from window-change hooks | visiting a viewport does not acknowledge its shell |
+| `agent-shell--version` | MELPA's date-based versions satisfy any `Package-Requires` minimum, and no 0.96-only public API exists to probe | the load-time version warning is shown (or not) wrongly; nothing else depends on it |
 
 The process watcher wraps the agent process's own sentinel with
 `add-function` on that process object.  No upstream function is advised
@@ -103,8 +104,9 @@ Tracked **mark** (`agent-shell-deck-session-mark`): `nil`, `unread`
 (an `error` event, or the agent process exited).
 
 Displayed **state** combines both: `permission`, `input`, `exited` and
-`working`/`starting` win; otherwise `unread` or `failed` if marked;
-otherwise `ready`.  A session *needs attention* when its state is
+`working` win; otherwise `unread` or `failed` if marked (so a failed
+initialization shows as `failed`, not `starting`); otherwise `starting`
+or `ready`.  A session *needs attention* when its state is
 `permission`, `input`, `unread`, `failed`, or `exited` while still
 marked (an exit always sets the `failed` mark).
 
@@ -179,10 +181,12 @@ zero-delay timer after relevant events, passing fresh session snapshots.
   `--end-of-options`.  The number of uncommitted changes left in the
   main checkout is reported.  If the agent fails to start, the error
   names the worktree that was created.
-- `agent-shell-deck-worktree-remove`: never the main worktree; lists and
-  kills the sessions inside it after one confirmation; `git worktree
-  remove` without `--force`, so Git refuses for modified or untracked
-  files; branches are kept.
+- `agent-shell-deck-worktree-remove`: never the main worktree, never a
+  path Git does not list as a worktree.  Refuses a worktree with
+  modified or untracked files (including agent-shell transcripts) before
+  touching anything; otherwise names and kills the sessions inside it
+  after one confirmation, then runs `git worktree remove` without
+  `--force`.  Ignored files go with the worktree; branches are kept.
 - `agent-shell-deck-worktree-status`: Magit if installed, else `vc-dir`.
 - Git is run with an argument list, stdout and stderr kept apart, and
   `GIT_DIR`/`GIT_WORK_TREE` cleared.

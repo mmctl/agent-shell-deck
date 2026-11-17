@@ -1,0 +1,267 @@
+# agent-shell-deck
+
+A dashboard and workspace for supervising several concurrent
+[agent-shell](https://github.com/xenodium/agent-shell) sessions in Emacs.
+
+agent-shell-deck is a frontend only.  Agents, ACP and model communication
+stay in agent-shell; this package lists the shells, tracks which ones need
+you, and gives them a place to live.
+
+- **Dashboard**: every session with its state, project, branch, agent,
+  model and title, with the sessions needing attention at the top and the
+  rest grouped by project.
+- **Attention tracking**: distinguishes permission requests, agent
+  questions, failures, exited agents and unreviewed completions.  Jump to
+  the next session needing you; optional mode-line count and echo-area
+  notifications.
+- **Workspace** (optional): a tab-bar tab with a session sidebar and the
+  agents in the main area, one at a time or tiled.
+- **Git worktrees** (optional): create a worktree on a new or existing
+  branch and start an agent there; remove it when done.
+
+Updates are event-driven, from agent-shell's own event API.  There is no
+polling timer.
+
+## Requirements
+
+- Emacs 30.1 or newer
+- agent-shell 0.96.1 or newer (and its dependencies acp and shell-maker)
+- Optional: Magit, for `agent-shell-deck-worktree-status`
+- Git 2.31 or newer, for the worktree commands
+
+agent-shell is distributed through MELPA with date-based versions, which
+`Package-Requires` cannot compare against 0.96.1.  agent-shell-deck checks
+agent-shell's version string at load time and warns if it is older.
+MELPA must be in `package-archives` for agent-shell to be installable.
+
+## Installation
+
+With `package-vc` (Emacs 30+):
+
+```elisp
+(package-vc-install "https://github.com/mmctl/agent-shell-deck")
+```
+
+With `use-package`:
+
+```elisp
+(use-package agent-shell-deck
+  :vc (:url "https://github.com/mmctl/agent-shell-deck" :rev :newest)
+  :bind-keymap ("C-c d" . agent-shell-deck-command-map)
+  :init
+  (with-eval-after-load 'agent-shell
+    (agent-shell-deck-mode 1)))
+```
+
+Manually: put the `.el` files on your `load-path`, then
+`(require 'agent-shell-deck-dashboard)`, plus `agent-shell-deck-workspace`
+and `agent-shell-deck-worktree` if you want them.
+
+## Minimal configuration
+
+Nothing is bound by default.  The shortest useful setup:
+
+```elisp
+(keymap-global-set "C-c d" 'agent-shell-deck-command-map)
+(agent-shell-deck-mode 1)
+```
+
+`agent-shell-deck-mode` tracks sessions from the moment it is enabled.
+Opening the dashboard or the workspace enables it too, but sessions that
+finished a turn before that are not marked.
+
+## Entry points
+
+| Key (in `agent-shell-deck-command-map`) | Command | Does |
+|---|---|---|
+| `d` | `agent-shell-deck` | Open the dashboard |
+| `w` | `agent-shell-deck-workspace` | Switch to the workspace tab, or back |
+| `j` | `agent-shell-deck-next` | Visit the next session needing attention (repeat to cycle) |
+| `v` | `agent-shell-deck-visit` | Visit a session, read with completion |
+| `n` | `agent-shell-deck-new` | Start an agent in a directory |
+| `r` | `agent-shell-deck-resume` | Start an agent and pick an earlier session to resume |
+| `t` | `agent-shell-deck-worktree-new` | Create a worktree and start an agent in it |
+
+## Dashboard
+
+`M-x agent-shell-deck` opens `*Agent Deck*`.  Commands act on the session
+on the current line:
+
+| Key | Command |
+|---|---|
+| `RET` | Visit the session |
+| `o` / `C-o` | Show it in another window, selecting it / keeping point here |
+| `c` / `C` | New session / resume an earlier session, in the project at point |
+| `r` | Rename |
+| `R` | Restart the agent and resume its conversation (`C-u R`: fresh conversation, after confirmation) |
+| `i` | Interrupt (cancels pending permission requests) |
+| `k` | Kill the session, after confirmation |
+| `a` / `A` | Acknowledge this session / all sessions |
+| `j` | Visit the next session needing attention |
+| `W` / `D` | Create a worktree with a new agent / remove the worktree at point |
+| `v` | Magit (or `vc-dir`) for the session's checkout |
+| `g` | Refresh |
+| `S` | Sort by column (from `tabulated-list-mode`) |
+
+Columns: State, Session (buffer name), Project (repository or project
+name), Branch (`⑂` marks a linked worktree), Agent, Model, Since (the time
+of the session's last state-changing event: input, turn end, request,
+answer, error or exit), and the title or the reason for a failure.
+
+Sessions in linked worktrees are grouped under their repository, so all
+agents on one repository appear together.  Sessions outside any project
+are grouped under "No project".
+
+## Session states
+
+| State | Meaning | Needs you |
+|---|---|---|
+| `permission` | Waiting for a permission decision | yes |
+| `question` | Waiting for an answer to an agent's form question (ACP elicitation) | yes |
+| `failed` | The last request failed; the reason is shown | until acknowledged |
+| `exited` | The agent process has exited (restart with `R`) | until acknowledged |
+| `review` | A turn completed and you have not looked at it | until acknowledged |
+| `working` | The agent is processing | no |
+| `starting` | The agent is initializing | no |
+| `ready` | Idle | no |
+
+**Acknowledgement.**  A `review`, `failed` or `exited` mark is cleared
+when:
+
+1. the shell (or its viewport) becomes the buffer of the selected window,
+   unless `agent-shell-deck-acknowledge-on-visit` is nil;
+2. you acknowledge it with `a` or `A`; or
+3. you submit new input to the agent.
+
+With `agent-shell-deck-acknowledge-on-visit` enabled (the default), a turn
+that completes while you are looking at the shell (selected window,
+focused frame) is not marked.  An interrupted turn is not marked.
+`permission` and `question` cannot be acknowledged: they end when answered
+or interrupted.
+
+## Workspace
+
+`M-x agent-shell-deck-workspace` creates (or switches to) a tab named
+"Agents" with a compact session list in a side window and the most urgent
+session in the main area.  Run it again to return to the previous tab.
+
+While the workspace tab is current, sessions opened through
+agent-shell-deck (the sidebar, the dashboard, `agent-shell-deck-next`, new
+sessions and worktrees) appear in the main area.  Nothing else changes:
+files, compilation buffers and Magit display according to your usual
+rules, and other tabs are not affected.  The sidebar is a side window
+with the `no-delete-other-windows` parameter, so `delete-other-windows`
+(and Magit's full-frame display, which uses it) leaves it in place; only
+the `delete-other-windows` case is covered by tests.
+
+Sidebar keys, in addition to the dashboard's:
+
+| Key | Command |
+|---|---|
+| `SPC` | Show the session in the main area, keeping the sidebar selected |
+| `T` | Tile sessions in a grid (`C-u N T`: the N most urgent) |
+| `+` | Add the session at point to the tiled sessions |
+
+Also available: `agent-shell-deck-workspace-close`,
+`agent-shell-deck-workspace-toggle-sidebar`.
+
+The workspace is optional.  Dashboard users who never open it get no tab,
+no sidebar and no display changes.
+
+## Git worktrees
+
+`agent-shell-deck-worktree-new` asks for a branch (new, existing local, or
+remote-tracking), a base for a new branch (default: the branch checked out
+where you are), and a directory (default: a sibling of the repository,
+`<repo>-worktrees/<branch>`), then creates the worktree and starts an
+agent in it.  Uncommitted changes in your checkout are not carried over;
+their number is reported.
+
+`agent-shell-deck-worktree-remove` removes a linked worktree.  A worktree
+with modified or untracked files is refused before anything happens; this
+includes files agents leave, such as agent-shell transcripts under
+`.agent-shell/`, so commit, move or delete those first.  Otherwise it asks
+for confirmation, naming the sessions running in the worktree, kills them
+and runs `git worktree remove` without `--force`.  Files ignored by Git
+are deleted with the worktree.  Branches are never deleted.
+
+Worktrees separate source trees.  They are **not** a security boundary: an
+agent in a worktree can read and write anything its process can.
+
+## Customization
+
+`M-x customize-group RET agent-shell-deck`.
+
+| Option | Default | Purpose |
+|---|---|---|
+| `agent-shell-deck-acknowledge-on-visit` | `t` | Selecting a session's window acknowledges it |
+| `agent-shell-deck-notify-function` | `agent-shell-deck-notify-echo` | Called when a session starts needing you; `nil` disables |
+| `agent-shell-deck-mode-line` | `t` | Show `Deck:N` in `global-mode-string` |
+| `agent-shell-deck-dashboard-buffer-name` | `"*Agent Deck*"` | Dashboard buffer name |
+| `agent-shell-deck-workspace-tab-name` | `"Agents"` | Workspace tab name |
+| `agent-shell-deck-workspace-sidebar-side` | `left` | Sidebar side |
+| `agent-shell-deck-workspace-sidebar-width` | `32` | Sidebar width |
+| `agent-shell-deck-worktree-location-function` | sibling directory | Default worktree directory; `agent-shell-deck-worktree-inside-location` matches agent-shell's `.agent-shell/worktrees` |
+
+Faces: `agent-shell-deck-permission`, `-input`, `-failed`, `-exited`,
+`-unread`, `-working`, `-starting`, `-ready`, `-heading`, `-dimmed`,
+`-mode-line`.  All inherit from standard faces (`error`, `warning`,
+`success`, `shadow`, `bold`, `default`), so they follow light, dark and
+high-contrast themes.
+
+To place the indicator yourself (for example in a custom mode line), set
+`agent-shell-deck-mode-line` to nil and use the mode-line construct
+`agent-shell-deck-mode-line-format`.
+
+## Limitations
+
+- The `question` state requires agent-shell's elicitation support, which
+  agent-shell 0.96.1 keeps behind an internal experimental flag.  Agents
+  asking in prose produce `review`, like any completed turn.
+- An agent that answers a cancellation with an error, rather than the
+  `cancelled` stop reason, is shown as `failed`.
+- Sessions are the live agent-shell buffers.  Closed sessions are not
+  listed; resume them with `C` / `agent-shell-deck-resume` where the agent
+  supports listing sessions.
+- The model and title columns, process-exit detection and viewport
+  acknowledgement use agent-shell internals (documented in
+  `docs/architecture.md`).  If upstream changes them, those features
+  degrade to empty columns rather than errors.
+- Remote (TRAMP) directories: listed, but not inspected for Git state,
+  and not supported by the worktree commands.  Bare repositories,
+  submodules and `--separate-git-dir` checkouts are not supported by the
+  worktree commands.
+- The workspace is recognized by its tab name; renaming the tab detaches
+  it.
+- Multiple frames and GUI focus handling are not covered by the automated
+  tests.
+
+## Compatibility
+
+Tested with GNU Emacs 31.1 and agent-shell 0.96.1 (acp 0.18.2,
+shell-maker 0.98.2, both from upstream checkouts and from MELPA packages
+20261113, 20261021 and 20261029), git 2.56.  Emacs 30.1 is the declared minimum but
+was not available for testing.
+
+## Development
+
+```sh
+make deps     # clone agent-shell, acp.el, shell-maker, package-lint into .dev/
+make compile  # byte-compile with warnings as errors
+make lint     # checkdoc and package-lint
+make test     # ERT: unit, workspace, worktree and integration tests
+make all      # all of the above
+```
+
+`DEPS_DIR=/path make test` uses dependency checkouts elsewhere.  Unit
+tests replace the agent-shell boundary with a fake.  Integration tests run
+the real agent-shell against `test/mock-acp-agent.py`, a small ACP agent,
+and are skipped without `python3`.  Worktree tests run real git in
+temporary repositories.
+
+Design notes, the upstream API inventory and the private dependencies are
+in `docs/architecture.md`.
+
+## License
+
+GPL-3.0-or-later.  See `LICENSE`.

@@ -27,14 +27,15 @@
 ;; this file.  The rest of the package never touches agent-shell symbols,
 ;; so an upstream change is absorbed here.
 ;;
-;; Private upstream definitions are used in exactly four places, each
+;; Private upstream definitions are used in exactly five places, each
 ;; marked "PRIVATE" below and explained in docs/architecture.md:
 ;;
 ;; - `agent-shell--state' as the argument `agent-shell-get-model-name'
 ;;   requires;
 ;; - the session title stored in that state;
 ;; - the agent process stored in that state's ACP client;
-;; - `agent-shell-viewport--shell-buffer', to map a viewport to its shell.
+;; - `agent-shell-viewport--shell-buffer', to map a viewport to its shell;
+;; - `agent-shell--version', for the load-time version check.
 ;;
 ;; Those uses fail soft: a structural change upstream yields nil, which
 ;; the UI shows as an empty column or an unacknowledged session, rather
@@ -46,6 +47,31 @@
 (require 'cl-lib)
 (require 'map)
 (require 'seq)
+
+;; MELPA versions agent-shell by date, which satisfies any version in
+;; Package-Requires, so compare upstream's own version string.  PRIVATE:
+;; `agent-shell--version' is the only place the real version is recorded;
+;; it is read once, here, and only to warn.
+(defconst agent-shell-deck-compat-minimum-version "0.96.1"
+  "Oldest agent-shell version agent-shell-deck is tested with.")
+
+(defun agent-shell-deck-compat-check-version ()
+  "Warn if the loaded agent-shell is older than the supported minimum.
+Return non-nil if it is recent enough."
+  (let ((version (bound-and-true-p agent-shell--version)))
+    (or (and (stringp version)
+             (version<= agent-shell-deck-compat-minimum-version version))
+        (progn
+          (display-warning
+           'agent-shell-deck
+           (format "agent-shell-deck needs agent-shell %s or newer, but %s is \
+loaded.  Upgrade it (M-x package-upgrade RET agent-shell RET) and restart Emacs."
+                   agent-shell-deck-compat-minimum-version
+                   (or version "an unknown version"))
+           :error)
+          nil))))
+
+(agent-shell-deck-compat-check-version)
 
 (defun agent-shell-deck-compat-buffers ()
   "Return the live agent shell buffers, most recently used first."

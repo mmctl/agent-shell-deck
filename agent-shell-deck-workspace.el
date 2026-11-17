@@ -176,6 +176,11 @@ the action alist."
 
 (defun agent-shell-deck-workspace-show-sidebar ()
   "Show the sidebar in the selected frame and return its window."
+  ;; Also re-armed here: the hook is dropped with the last workspace tab,
+  ;; and a tab can come back (`tab-bar-undo-close-tab') without passing
+  ;; through workspace creation.
+  (add-hook 'tab-bar-tab-pre-close-functions
+            #'agent-shell-deck-workspace--before-tab-close)
   (or (agent-shell-deck-workspace--sidebar-window)
       (display-buffer-in-side-window
        (agent-shell-deck-workspace--sidebar-buffer)
@@ -227,9 +232,7 @@ recently used other tab."
       (set-window-buffer (selected-window) buffer)
       (set-window-dedicated-p (selected-window) nil)
       (agent-shell-deck-workspace-show-sidebar)
-      (tab-bar-rename-tab agent-shell-deck-workspace-tab-name)
-      (add-hook 'tab-bar-tab-pre-close-functions
-                #'agent-shell-deck-workspace--before-tab-close)))))
+      (tab-bar-rename-tab agent-shell-deck-workspace-tab-name)))))
 
 (defun agent-shell-deck-workspace-close ()
   "Close the workspace tab of the selected frame.
@@ -298,8 +301,9 @@ DIRECTION is `right' or `below'.  Return the windows in order."
 (defun agent-shell-deck-workspace-tile (buffers)
   "Show BUFFERS side by side in the main area of the selected frame.
 Interactively, read the sessions to tile; with a numeric prefix argument
-N, tile the N most urgent sessions.  The main area is replaced; side
-windows such as the sidebar are kept."
+N, tile the N most urgent sessions.  The main area is replaced; the
+sidebar, and other side windows with the `no-delete-other-windows'
+parameter, are kept."
   (interactive
    (list (let ((sessions (agent-shell-deck-sort-sessions (agent-shell-deck-sessions))))
            (unless sessions

@@ -262,5 +262,35 @@
 (ert-deftest agent-shell-deck-worktree-test-remote-refused ()
   (should-error (agent-shell-deck-worktree--main-root "/ssh:host:/repo/") :type 'user-error))
 
+(ert-deftest agent-shell-deck-worktree-test-dirty-refusal-keeps-sessions ()
+  (agent-shell-deck-test--with-repo repo
+    (agent-shell-deck-test--with-fake
+      (let* ((path (agent-shell-deck-worktree-create
+                    repo "topic" (agent-shell-deck-worktree-sibling-location repo "topic") "main"))
+             (shell (agent-shell-deck-test--shell "s")))
+        (with-current-buffer shell (setq default-directory path))
+        ;; An agent-shell transcript is an untracked file.
+        (make-directory (expand-file-name ".agent-shell/transcripts" path) t)
+        (with-temp-file (expand-file-name ".agent-shell/transcripts/t.md" path) (insert "x"))
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) (error "Should not ask"))))
+          (should-error (agent-shell-deck-worktree-remove path) :type 'user-error))
+        (should (buffer-live-p shell))
+        (should (file-exists-p (expand-file-name ".agent-shell/transcripts/t.md" path)))))))
+
+(ert-deftest agent-shell-deck-worktree-test-remove-unknown-path-refused ()
+  (agent-shell-deck-test--with-repo repo
+    (agent-shell-deck-test--with-fake
+      (let ((other (expand-file-name "sub/" repo)))
+        (make-directory other)
+        (should-error (agent-shell-deck-worktree-remove other) :type 'user-error)
+        (should (file-exists-p other))))))
+
+(ert-deftest agent-shell-deck-worktree-test-remote-head-not-a-branch ()
+  (agent-shell-deck-test--with-repo repo
+    (agent-shell-deck-worktree--git-ok repo "update-ref" "refs/remotes/origin/feature" "HEAD")
+    (agent-shell-deck-worktree--git-ok repo "symbolic-ref" "refs/remotes/origin/HEAD"
+                                       "refs/remotes/origin/feature")
+    (should (equal (agent-shell-deck-worktree--branches repo t) '("feature")))))
+
 (provide 'agent-shell-deck-worktree-test)
 ;;; agent-shell-deck-worktree-test.el ends here

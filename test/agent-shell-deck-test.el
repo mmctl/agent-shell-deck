@@ -599,5 +599,33 @@
   (should (string-match-p "\\`[0-9-]+ [0-9:]+\\'"
                           (agent-shell-deck-dashboard--since (time-subtract nil (* 3 86400))))))
 
+(ert-deftest agent-shell-deck-test-version-check ()
+  (let ((warnings nil))
+    (cl-letf (((symbol-function 'display-warning)
+               (lambda (_type message &rest _) (push message warnings))))
+      (let ((agent-shell--version "0.96.1"))
+        (should (agent-shell-deck-compat-check-version)))
+      (let ((agent-shell--version "0.100.0"))
+        (should (agent-shell-deck-compat-check-version)))
+      (should-not warnings)
+      (let ((agent-shell--version "0.86.1"))
+        (should-not (agent-shell-deck-compat-check-version)))
+      (should (string-match-p "needs agent-shell 0.96.1 or newer, but 0.86.1" (car warnings))))))
+
+(ert-deftest agent-shell-deck-test-location-cache-pruned ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s"))
+          (gone (file-name-as-directory (make-temp-file "deck-gone-" t))))
+      (unwind-protect
+          (progn
+            (agent-shell-deck-location gone)
+            (should (gethash gone agent-shell-deck--location-cache))
+            (agent-shell-deck--run-update)
+            (should-not (gethash gone agent-shell-deck--location-cache))
+            (should (gethash (file-name-as-directory
+                              (expand-file-name (buffer-local-value 'default-directory shell)))
+                             agent-shell-deck--location-cache)))
+        (delete-directory gone t)))))
+
 (provide 'agent-shell-deck-test)
 ;;; agent-shell-deck-test.el ends here

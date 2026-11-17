@@ -145,7 +145,31 @@ workspace.  Only compat requires `agent-shell`.  Views register on
 `agent-shell-deck-update-functions`, which core runs from one coalesced
 zero-delay timer after relevant events, passing fresh session snapshots.
 
-## 5. Requirements
+## 5. Workspace
+
+- One tab per frame, recognized by its explicit name
+  (`agent-shell-deck-workspace-tab-name`).  Renaming the tab detaches it.
+- The sidebar is `agent-shell-deck-workspace-sidebar-mode`, derived from
+  the dashboard mode with the compact layout, shown with
+  `display-buffer-in-side-window` and `no-delete-other-windows`, so
+  `delete-other-windows` and Magit's full-frame display keep it.
+- Main-area display is an action on
+  `agent-shell-deck-display-action-functions`, consulted only by deck
+  commands and only while the workspace tab is current.  It is built on
+  `display-buffer-use-some-window` (with a `some-window` function) and
+  `display-buffer-in-direction`; it skips windows dedicated to other
+  buffers and honors `inhibit-same-window`.  Sessions started through
+  the deck bind `display-buffer-overriding-action` to it; agent-shell
+  replays that binding for deferred displays, and the action declines
+  if the user has left the workspace meanwhile.
+- No advice, no `display-buffer-alist` changes.  The only global hook
+  is `tab-bar-tab-pre-close-functions`, added when a workspace is
+  created and removed with the last workspace tab, to kill the sidebar.
+- Limitations: multiple frames and GUI focus behavior are not covered
+  by the batch tests.  Killing the sidebar buffer by hand leaves its side
+  window showing another buffer until the next workspace command.
+
+## 6. Requirements
 
 Emacs 30.1 (for `tabulated-list-groups`), agent-shell 0.96.1.  No other
 dependencies; Magit is used when present (`magit-status-setup-buffer`),

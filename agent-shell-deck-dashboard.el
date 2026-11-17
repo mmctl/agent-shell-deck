@@ -64,7 +64,9 @@
   "Columns of the compact layout used by the workspace sidebar.")
 
 (defvar-local agent-shell-deck-dashboard--compact nil
-  "Non-nil if this buffer uses the compact layout.")
+  "Non-nil if this buffer uses the compact layout.
+Set by modes derived from `agent-shell-deck-dashboard-mode', such as the
+workspace sidebar.")
 
 (defvar-keymap agent-shell-deck-dashboard-mode-map
   :doc "Keymap for `agent-shell-deck-dashboard-mode'."
@@ -275,7 +277,8 @@ line."
 (defun agent-shell-deck-dashboard--update (sessions)
   "Redraw every dashboard buffer from SESSIONS."
   (dolist (buffer (buffer-list))
-    (when (eq (buffer-local-value 'major-mode buffer) 'agent-shell-deck-dashboard-mode)
+    (when (provided-mode-derived-p (buffer-local-value 'major-mode buffer)
+                                   'agent-shell-deck-dashboard-mode)
       (with-current-buffer buffer
         (agent-shell-deck-dashboard--print sessions)))))
 
@@ -283,19 +286,16 @@ line."
   "Remove the update hook when the last dashboard buffer goes away."
   (unless (seq-some (lambda (buffer)
                       (and (not (eq buffer (current-buffer)))
-                           (eq (buffer-local-value 'major-mode buffer)
-                               'agent-shell-deck-dashboard-mode)))
+                           (provided-mode-derived-p (buffer-local-value 'major-mode buffer)
+                                                    'agent-shell-deck-dashboard-mode)))
                     (buffer-list))
     (remove-hook 'agent-shell-deck-update-functions #'agent-shell-deck-dashboard--update)))
 
-(defun agent-shell-deck-dashboard-buffer (name &optional compact)
-  "Return the dashboard buffer NAME, creating it if needed.
-With COMPACT non-nil, the buffer uses the compact layout."
+(defun agent-shell-deck-dashboard-buffer (name)
+  "Return the dashboard buffer NAME, creating it if needed."
   (or (get-buffer name)
       (with-current-buffer (get-buffer-create name)
         (agent-shell-deck-dashboard-mode)
-        (setq agent-shell-deck-dashboard--compact compact)
-        (agent-shell-deck-dashboard--set-format)
         (agent-shell-deck-dashboard--print)
         (current-buffer))))
 
@@ -328,7 +328,7 @@ Enables `agent-shell-deck-mode' so the dashboard stays current."
 (defun agent-shell-deck-dashboard-display ()
   "Show the session on this line in another window, keeping point here."
   (interactive nil agent-shell-deck-dashboard-mode)
-  (display-buffer (agent-shell-deck-dashboard--require-id) t))
+  (agent-shell-deck--display-other-window (agent-shell-deck-dashboard--require-id)))
 
 (provide 'agent-shell-deck-dashboard)
 ;;; agent-shell-deck-dashboard.el ends here

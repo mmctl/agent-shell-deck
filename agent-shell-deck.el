@@ -582,6 +582,14 @@ agent-shell's own `agent-shell-display-action' applies.")
   "Return the `display-buffer' action for showing a session, or nil."
   (run-hook-with-args-until-success 'agent-shell-deck-display-action-functions))
 
+(defun agent-shell-deck--display-other-window (buffer)
+  "Display BUFFER in a window other than the selected one; return it.
+Uses the action from `agent-shell-deck-display-action-functions', if
+any, with `inhibit-same-window' added."
+  (let ((action (or (agent-shell-deck--display-action) '(nil))))
+    (display-buffer buffer (cons (car action)
+                                 (cons '(inhibit-same-window . t) (cdr action))))))
+
 ;;;###autoload
 (define-minor-mode agent-shell-deck-mode
   "Track agent-shell sessions for agent-shell-deck.
@@ -829,6 +837,7 @@ the command cycles through them."
       (message "No agent session needs attention"))))
 
 (declare-function agent-shell-deck "agent-shell-deck-dashboard")
+(declare-function agent-shell-deck-workspace "agent-shell-deck-workspace")
 
 ;;;###autoload (autoload 'agent-shell-deck-command-map "agent-shell-deck" nil t 'keymap)
 (defvar-keymap agent-shell-deck-command-map
@@ -838,6 +847,7 @@ Bind it to a key of your choice, for example:
   (keymap-global-set \"C-c d\" \\='agent-shell-deck-command-map)"
   :prefix 'agent-shell-deck-command-map
   "d" #'agent-shell-deck
+  "w" #'agent-shell-deck-workspace
   "n" #'agent-shell-deck-new
   "r" #'agent-shell-deck-resume
   "j" #'agent-shell-deck-next

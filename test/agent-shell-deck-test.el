@@ -383,16 +383,6 @@
             (should (string-match-p "No agent-shell sessions" (buffer-string))))
         (kill-buffer dashboard)))))
 
-(ert-deftest agent-shell-deck-test-dashboard-compact ()
-  (agent-shell-deck-test--with-fake
-    (agent-shell-deck-test--shell "alpha-shell" :model "M1")
-    (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-sidebar*" t)))
-      (unwind-protect
-          (with-current-buffer dashboard
-            (should (string-match-p "alpha-shell" (buffer-string)))
-            (should-not (string-match-p "M1" (buffer-string))))
-        (kill-buffer dashboard)))))
-
 (ert-deftest agent-shell-deck-test-dashboard-keeps-point-on-session ()
   (agent-shell-deck-test--with-fake
     (let ((a (agent-shell-deck-test--shell "a-shell"))
@@ -600,15 +590,6 @@
             (agent-shell-deck-dashboard--print)
             (should (= (line-number-at-pos) 3))
             (should-not (tabulated-list-get-id)))
-        (kill-buffer dashboard)))))
-
-(ert-deftest agent-shell-deck-test-compact-has-no-header-text ()
-  (agent-shell-deck-test--with-fake
-    (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-sidebar*" t)))
-      (unwind-protect
-          (with-current-buffer dashboard
-            (should-not header-line-format)
-            (should (string-prefix-p "No agent-shell sessions" (buffer-string))))
         (kill-buffer dashboard)))))
 
 (ert-deftest agent-shell-deck-test-since-column ()

@@ -58,6 +58,6 @@ commit.
 ## Status
 
 - [x] Phase 1 (core and dashboard)
-- [ ] Phase 2
+- [x] Phase 2 (workspace)
 - [ ] Phase 3
 - [ ] Phase 4

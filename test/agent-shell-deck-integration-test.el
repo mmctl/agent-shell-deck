@@ -197,5 +197,50 @@ Submitting displays the shell; a shell being looked at is not marked."
         (agent-shell-deck-test--wait
          (lambda () (memq (agent-shell-deck-test--state new) '(ready starting))))))))
 
+(ert-deftest agent-shell-deck-integration-workspace-new-session-in-main-area ()
+  ;; A display rule like many users have: agent shells in a dedicated
+  ;; window to the right.  Inside the workspace, sessions started
+  ;; through the deck still land in the main area, both with immediate
+  ;; display (new) and agent-shell's deferred display (resume).
+  (skip-unless (executable-find "python3"))
+  (require 'agent-shell-deck-workspace)
+  (let* ((display-buffer-alist
+          '(((derived-mode . agent-shell-mode)
+             (display-buffer-reuse-window display-buffer-in-direction)
+             (direction . right) (dedicated . agent))))
+         (agent-shell-deck-notify-function nil)
+         (agent-shell-inhibit-system-sleep nil)
+         (agent-shell-show-welcome-message nil)
+         (shell-maker-prompt-before-killing-buffer nil)
+         (directory (make-temp-file "deck-test-" t))
+         (tabs (length (funcall tab-bar-tabs-function)))
+         (shells nil))
+    (unwind-protect
+        (progn
+          (agent-shell-deck-mode 1)
+          (set-frame-size (selected-frame) 160 50)
+          (agent-shell-deck-workspace)
+          (dolist (resume '(nil t))
+            (let ((shell (if resume
+                             (agent-shell-deck-resume directory (agent-shell-deck-test--mock-config))
+                           (agent-shell-deck-new directory (agent-shell-deck-test--mock-config)))))
+              (push shell shells)
+              (agent-shell-deck-test--wait
+               (lambda () (eq (agent-shell-deck-test--state shell) 'ready)))
+              (agent-shell-deck-test--wait (lambda () (get-buffer-window shell)))
+              (should (equal (mapcar #'window-buffer
+                                     (agent-shell-deck-workspace--main-windows))
+                             (list shell)))
+              (should (agent-shell-deck-workspace--sidebar-window)))))
+      (dolist (shell shells)
+        (when (buffer-live-p shell) (kill-buffer shell)))
+      (while (> (length (funcall tab-bar-tabs-function)) tabs)
+        (tab-bar-close-tab))
+      (dolist (name (list agent-shell-deck-workspace--sidebar-name
+                          agent-shell-deck-dashboard-buffer-name))
+        (when (get-buffer name) (kill-buffer name)))
+      (agent-shell-deck-mode -1)
+      (delete-directory directory t))))
+
 (provide 'agent-shell-deck-integration-test)
 ;;; agent-shell-deck-integration-test.el ends here

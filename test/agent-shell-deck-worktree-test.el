@@ -1,0 +1,266 @@
+;;; agent-shell-deck-worktree-test.el --- Worktree tests -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Worktree tests run real git against temporary repositories.  Only the
+;; agent start (the agent-shell boundary) is faked.
+
+;;; Code:
+
+(require 'ert)
+(require 'agent-shell-deck-test)
+(require 'agent-shell-deck-worktree)
+
+(defmacro agent-shell-deck-test--with-repo (var &rest body)
+  "Bind VAR to a temporary Git repository with one commit, run BODY."
+  (declare (indent 1))
+  `(progn
+     (skip-unless (executable-find "git"))
+     (let* ((base (file-name-as-directory (make-temp-file "deck-git-" t)))
+            (,var (file-name-as-directory (expand-file-name "repo" base)))
+            (process-environment
+             (append '("GIT_AUTHOR_NAME=Test" "GIT_AUTHOR_EMAIL=test@example.invalid"
+                       "GIT_COMMITTER_NAME=Test" "GIT_COMMITTER_EMAIL=test@example.invalid"
+                       "GIT_CONFIG_GLOBAL=/dev/null" "GIT_CONFIG_NOSYSTEM=1"
+                       "GIT_DIR" "GIT_WORK_TREE")
+                     process-environment)))
+       (unwind-protect
+           (progn
+             (make-directory ,var)
+             (agent-shell-deck-worktree--git-ok ,var "init" "-q" "-b" "main")
+             (with-temp-file (expand-file-name "file.txt" ,var) (insert "one\n"))
+             (agent-shell-deck-worktree--git-ok ,var "add" "file.txt")
+             (agent-shell-deck-worktree--git-ok ,var "commit" "-q" "-m" "init")
+             (agent-shell-deck-clear-cache)
+             ,@body)
+         (agent-shell-deck-clear-cache)
+         (delete-directory base t)))))
+
+(defun agent-shell-deck-test--branch-exists-p (root branch)
+  "Return non-nil if BRANCH exists in the repository at ROOT."
+  (member branch (agent-shell-deck-worktree--branches root)))
+
+(ert-deftest agent-shell-deck-worktree-test-add-args ()
+  (should (equal (agent-shell-deck-worktree-add-args "/w/x/" "topic" "main")
+                 '("worktree" "add" "-b" "topic" "--end-of-options" "/w/x/" "main")))
+  (should (equal (agent-shell-deck-worktree-add-args "/w/x/" "topic")
+                 '("worktree" "add" "--end-of-options" "/w/x/" "topic"))))
+
+(ert-deftest agent-shell-deck-worktree-test-locations ()
+  (should (equal (agent-shell-deck-worktree-sibling-location "/src/proj/" "feat/x y")
+                 "/src/proj-worktrees/feat-x-y/"))
+  (should (equal (agent-shell-deck-worktree-inside-location "/src/proj/" "topic")
+                 "/src/proj/.agent-shell/worktrees/topic/")))
+
+(ert-deftest agent-shell-deck-worktree-test-new-branch-and-session ()
+  (agent-shell-deck-test--with-repo repo
+    (let* ((path (agent-shell-deck-worktree-sibling-location repo "topic"))
+           (started nil))
+      (cl-letf (((symbol-function 'agent-shell-deck-compat-start)
+                 (lambda (&rest args) (setq started args) nil))
+                ((symbol-function 'agent-shell-deck--ensure-mode) #'ignore))
+        (agent-shell-deck-worktree-new repo "topic" "main" path 'config))
+      (should (file-exists-p (expand-file-name "file.txt" path)))
+      (should (equal (plist-get started :directory) path))
+      (should (eq (plist-get started :config) 'config))
+      ;; The session's location links the worktree to its repository.
+      (let ((location (agent-shell-deck-location path)))
+        (should (file-equal-p (agent-shell-deck-location-root location) repo))
+        (should (file-equal-p (agent-shell-deck-location-worktree location) path))
+        (should (equal (agent-shell-deck--git-branch
+                        (agent-shell-deck-location-gitdir location))
+                       "topic"))))))
+
+(ert-deftest agent-shell-deck-worktree-test-existing-branch ()
+  (agent-shell-deck-test--with-repo repo
+    (agent-shell-deck-worktree--git-ok repo "branch" "existing")
+    (let ((path (agent-shell-deck-worktree-create
+                 repo "existing" (agent-shell-deck-worktree-sibling-location repo "existing"))))
+      (should (file-exists-p (expand-file-name "file.txt" path))))))
+
+(ert-deftest agent-shell-deck-worktree-test-branch-checked-out-elsewhere ()
+  (agent-shell-deck-test--with-repo repo
+    (let ((path (agent-shell-deck-worktree-sibling-location repo "main")))
+      (should-error (agent-shell-deck-worktree-create repo "main" path) :type 'user-error)
+      (should-not (file-exists-p path)))))
+
+(ert-deftest agent-shell-deck-worktree-test-new-branch-name-taken ()
+  (agent-shell-deck-test--with-repo repo
+    (agent-shell-deck-worktree--git-ok repo "branch" "taken")
+    (let ((path (agent-shell-deck-worktree-sibling-location repo "taken")))
+      (should-error (agent-shell-deck-worktree-create repo "taken" path "main")
+                    :type 'user-error)
+      (should-not (file-exists-p path)))))
+
+(ert-deftest agent-shell-deck-worktree-test-invalid-branch-name ()
+  (agent-shell-deck-test--with-repo repo
+    (should-error (agent-shell-deck-worktree-create
+                   repo "bad..name" (agent-shell-deck-worktree-sibling-location repo "x") "main")
+                  :type 'user-error)))
+
+(ert-deftest agent-shell-deck-worktree-test-existing-path ()
+  (agent-shell-deck-test--with-repo repo
+    (let ((path (agent-shell-deck-worktree-sibling-location repo "topic")))
+      (make-directory path t)
+      (should-error (agent-shell-deck-worktree-create repo "topic" path "main")
+                    :type 'user-error)
+      (should-not (agent-shell-deck-test--branch-exists-p repo "topic")))))
+
+(ert-deftest agent-shell-deck-worktree-test-not-a-repository ()
+  (let ((dir (make-temp-file "deck-nogit-" t)))
+    (unwind-protect
+        (should-error (agent-shell-deck-worktree--main-root dir) :type 'user-error)
+      (delete-directory dir t))))
+
+(ert-deftest agent-shell-deck-worktree-test-main-root-from-linked ()
+  (agent-shell-deck-test--with-repo repo
+    (let ((path (agent-shell-deck-worktree-create
+                 repo "topic" (agent-shell-deck-worktree-sibling-location repo "topic") "main")))
+      (should (file-equal-p (agent-shell-deck-worktree--main-root path) repo))
+      (should (equal (length (agent-shell-deck-worktree--worktrees repo)) 2)))))
+
+(ert-deftest agent-shell-deck-worktree-test-remove-clean-keeps-branch ()
+  (agent-shell-deck-test--with-repo repo
+    (agent-shell-deck-test--with-fake
+      (let ((path (agent-shell-deck-worktree-create
+                   repo "topic" (agent-shell-deck-worktree-sibling-location repo "topic") "main")))
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
+          (agent-shell-deck-worktree-remove path))
+        (should-not (file-exists-p path))
+        (should (agent-shell-deck-test--branch-exists-p repo "topic"))))))
+
+(ert-deftest agent-shell-deck-worktree-test-remove-dirty-refused ()
+  (agent-shell-deck-test--with-repo repo
+    (agent-shell-deck-test--with-fake
+      (let ((path (agent-shell-deck-worktree-create
+                   repo "topic" (agent-shell-deck-worktree-sibling-location repo "topic") "main")))
+        (with-temp-file (expand-file-name "file.txt" path) (insert "changed\n"))
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
+          (should-error (agent-shell-deck-worktree-remove path) :type 'user-error))
+        (should (equal (with-temp-buffer
+                         (insert-file-contents (expand-file-name "file.txt" path))
+                         (buffer-string))
+                       "changed\n"))))))
+
+(ert-deftest agent-shell-deck-worktree-test-remove-kills-sessions-after-confirming ()
+  (agent-shell-deck-test--with-repo repo
+    (agent-shell-deck-test--with-fake
+      (let* ((path (agent-shell-deck-worktree-create
+                    repo "topic" (agent-shell-deck-worktree-sibling-location repo "topic") "main"))
+             (shell (agent-shell-deck-test--shell "s"))
+             (prompt nil))
+        (with-current-buffer shell (setq default-directory path))
+        ;; Declining keeps both.
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (p) (setq prompt p) nil)))
+          (agent-shell-deck-worktree-remove path))
+        (should (string-match-p "killing session s" prompt))
+        (should (buffer-live-p shell))
+        (should (file-exists-p path))
+        ;; From the session's own line, confirming removes both.
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t))
+                  ((symbol-function 'agent-shell-deck--session-at-point) (lambda () shell)))
+          (call-interactively #'agent-shell-deck-worktree-remove))
+        (should-not (buffer-live-p shell))
+        (should-not (file-exists-p path))))))
+
+(ert-deftest agent-shell-deck-worktree-test-remove-main-refused ()
+  (agent-shell-deck-test--with-repo repo
+    (agent-shell-deck-test--with-fake
+      (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) (error "Should not ask"))))
+        (should-error (agent-shell-deck-worktree-remove repo) :type 'user-error)))))
+
+(ert-deftest agent-shell-deck-worktree-test-remove-declined ()
+  (agent-shell-deck-test--with-repo repo
+    (agent-shell-deck-test--with-fake
+      (let ((path (agent-shell-deck-worktree-create
+                   repo "topic" (agent-shell-deck-worktree-sibling-location repo "topic") "main")))
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) nil)))
+          (agent-shell-deck-worktree-remove path))
+        (should (file-exists-p path))))))
+
+(ert-deftest agent-shell-deck-worktree-test-uncommitted-count ()
+  (agent-shell-deck-test--with-repo repo
+    (should (= (agent-shell-deck-worktree--uncommitted repo) 0))
+    (with-temp-file (expand-file-name "new.txt" repo) (insert "x"))
+    (should (= (agent-shell-deck-worktree--uncommitted repo) 1))))
+
+(ert-deftest agent-shell-deck-worktree-test-option-like-base-rejected ()
+  (agent-shell-deck-test--with-repo repo
+    (let ((path (agent-shell-deck-worktree-sibling-location repo "x")))
+      (dolist (base '("-f" "--force" "--lock"))
+        (should-error (agent-shell-deck-worktree-create repo "x" path base) :type 'user-error)
+        (should-not (file-exists-p path))))))
+
+(ert-deftest agent-shell-deck-worktree-test-option-like-branch-rejected ()
+  (agent-shell-deck-test--with-repo repo
+    (should-error (agent-shell-deck-worktree-create
+                   repo "-f" (agent-shell-deck-worktree-sibling-location repo "f"))
+                  :type 'user-error)))
+
+(ert-deftest agent-shell-deck-worktree-test-branch-shadowed-by-tag ()
+  (agent-shell-deck-test--with-repo repo
+    (agent-shell-deck-worktree--git-ok repo "branch" "foo")
+    (agent-shell-deck-worktree--git-ok repo "tag" "foo")
+    (should (member "foo" (agent-shell-deck-worktree--branches repo)))
+    (let ((path (agent-shell-deck-worktree-create
+                 repo "foo" (agent-shell-deck-worktree-sibling-location repo "foo"))))
+      (should (equal (agent-shell-deck-worktree--current-branch path) "foo")))))
+
+(ert-deftest agent-shell-deck-worktree-test-failed-create-leaves-nothing ()
+  (agent-shell-deck-test--with-repo repo
+    (let ((path (agent-shell-deck-worktree-sibling-location repo "main")))
+      (should-error (agent-shell-deck-worktree-create repo "main" path) :type 'user-error)
+      (should-not (file-exists-p (file-name-directory (directory-file-name path)))))))
+
+(ert-deftest agent-shell-deck-worktree-test-start-failure-reports-worktree ()
+  (agent-shell-deck-test--with-repo repo
+    (let ((path (agent-shell-deck-worktree-sibling-location repo "topic")))
+      (cl-letf (((symbol-function 'agent-shell-deck-compat-start)
+                 (lambda (&rest _) (error "No agent binary")))
+                ((symbol-function 'agent-shell-deck--ensure-mode) #'ignore))
+        (let ((err (should-error (agent-shell-deck-worktree-new repo "topic" "main" path 'c)
+                                 :type 'user-error)))
+          (should (string-match-p "topic was created, but the agent did not start: No agent binary"
+                                  (cadr err)))))
+      (should (file-exists-p path)))))
+
+(ert-deftest agent-shell-deck-worktree-test-no-commits ()
+  (let* ((dir (file-name-as-directory (make-temp-file "deck-empty-" t)))
+         (process-environment (cons "GIT_CONFIG_GLOBAL=/dev/null" process-environment)))
+    (unwind-protect
+        (progn
+          (agent-shell-deck-worktree--git-ok dir "init" "-q")
+          (let ((default-directory dir))
+            (should-error (agent-shell-deck-worktree--read-args) :type 'user-error)))
+      (delete-directory dir t))))
+
+(ert-deftest agent-shell-deck-worktree-test-separate-git-dir-refused ()
+  (let* ((base (file-name-as-directory (make-temp-file "deck-sep-" t)))
+         (process-environment (cons "GIT_CONFIG_GLOBAL=/dev/null" process-environment)))
+    (unwind-protect
+        (progn
+          (make-directory (expand-file-name "work" base))
+          (agent-shell-deck-worktree--git-ok
+           (expand-file-name "work" base) "init" "-q"
+           (concat "--separate-git-dir=" (expand-file-name "store.git" base)))
+          (should-error (agent-shell-deck-worktree--main-root (expand-file-name "work" base))
+                        :type 'user-error))
+      (delete-directory base t))))
+
+(ert-deftest agent-shell-deck-worktree-test-prunable-not-offered ()
+  (agent-shell-deck-test--with-repo repo
+    (let ((path (agent-shell-deck-worktree-create
+                 repo "topic" (agent-shell-deck-worktree-sibling-location repo "topic") "main")))
+      (delete-directory path t)
+      (should (equal (agent-shell-deck-worktree--worktrees repo) (list repo))))))
+
+(ert-deftest agent-shell-deck-worktree-test-warnings-not-parsed-as-branches ()
+  (agent-shell-deck-test--with-repo repo
+    (with-temp-file (expand-file-name ".git/refs/heads/broken" repo) (insert "garbage\n"))
+    (should (equal (agent-shell-deck-worktree--branches repo) '("main")))))
+
+(ert-deftest agent-shell-deck-worktree-test-remote-refused ()
+  (should-error (agent-shell-deck-worktree--main-root "/ssh:host:/repo/") :type 'user-error))
+
+(provide 'agent-shell-deck-worktree-test)
+;;; agent-shell-deck-worktree-test.el ends here

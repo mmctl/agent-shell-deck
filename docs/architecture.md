@@ -169,7 +169,30 @@ zero-delay timer after relevant events, passing fresh session snapshots.
   by the batch tests.  Killing the sidebar buffer by hand leaves its side
   window showing another buffer until the next workspace command.
 
-## 6. Requirements
+## 6. Worktrees
+
+- `agent-shell-deck-worktree-new`: new branch from a base (validated with
+  `check-ref-format --branch` and `rev-parse --verify BASE^{commit}`), or
+  an existing local or remote-tracking branch; path from
+  `agent-shell-deck-worktree-location-function` (sibling directory by
+  default), confirmed in the minibuffer.  Path and base follow
+  `--end-of-options`.  The number of uncommitted changes left in the
+  main checkout is reported.  If the agent fails to start, the error
+  names the worktree that was created.
+- `agent-shell-deck-worktree-remove`: never the main worktree; lists and
+  kills the sessions inside it after one confirmation; `git worktree
+  remove` without `--force`, so Git refuses for modified or untracked
+  files; branches are kept.
+- `agent-shell-deck-worktree-status`: Magit if installed, else `vc-dir`.
+- Git is run with an argument list, stdout and stderr kept apart, and
+  `GIT_DIR`/`GIT_WORK_TREE` cleared.
+- Not supported (user error): remote (TRAMP) directories, bare
+  repositories, submodules and `--separate-git-dir` layouts.  The
+  dashboard's file-based location detection may show such checkouts
+  under the Git directory's name.
+- Worktrees separate source trees.  They are not a security boundary.
+
+## 7. Requirements
 
 Emacs 30.1 (for `tabulated-list-groups`), agent-shell 0.96.1.  No other
 dependencies; Magit is used when present (`magit-status-setup-buffer`),

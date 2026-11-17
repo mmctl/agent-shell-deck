@@ -82,7 +82,14 @@ workspace sidebar.")
   "k"   #'agent-shell-deck-kill
   "a"   #'agent-shell-deck-acknowledge
   "A"   #'agent-shell-deck-acknowledge-all
-  "j"   #'agent-shell-deck-next)
+  "j"   #'agent-shell-deck-next
+  "W"   #'agent-shell-deck-worktree-new
+  "D"   #'agent-shell-deck-worktree-remove
+  "v"   #'agent-shell-deck-worktree-status)
+
+(declare-function agent-shell-deck-worktree-new "agent-shell-deck-worktree")
+(declare-function agent-shell-deck-worktree-remove "agent-shell-deck-worktree")
+(declare-function agent-shell-deck-worktree-status "agent-shell-deck-worktree")
 
 (defun agent-shell-deck-dashboard--id ()
   "Return the shell buffer on the current line, or nil."

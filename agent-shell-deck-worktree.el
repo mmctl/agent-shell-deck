@@ -1,0 +1,308 @@
+;;; agent-shell-deck-worktree.el --- Git worktrees for agent sessions -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 Matthias Meijers
+
+;; Author: Matthias Meijers <kernel@mmeijers.com>
+;; URL: https://github.com/mmctl/agent-shell-deck
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; This file is not part of GNU Emacs.
+
+;; This program is free software; you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+
+;; This program is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+
+;; Run agents on separate Git worktrees: create a worktree on a new or
+;; existing branch and start an agent in it, remove a worktree once its
+;; sessions are gone, and open Magit (or VC) on a session's checkout.
+;;
+;; Worktrees separate source trees; they are not a security boundary.
+;; An agent in a worktree can still read and write anywhere its process
+;; can.
+;;
+;; Every Git operation is a plain `git' invocation with an argument list.
+;; Nothing here passes --force, deletes branches, or discards changes:
+;; when Git refuses, its message is shown and nothing is changed.
+
+;;; Code:
+
+(require 'agent-shell-deck)
+
+(declare-function magit-status-setup-buffer "magit-status")
+
+(defcustom agent-shell-deck-worktree-location-function
+  #'agent-shell-deck-worktree-sibling-location
+  "Function returning the default directory for a new worktree.
+It is called with the main worktree root and the branch name and returns
+a directory name.  The directory is offered for confirmation before the
+worktree is created."
+  :type '(choice (function-item agent-shell-deck-worktree-sibling-location)
+                 (function-item agent-shell-deck-worktree-inside-location)
+                 function)
+  :group 'agent-shell-deck)
+
+(defun agent-shell-deck-worktree--slug (branch)
+  "Return BRANCH as a single directory name."
+  (replace-regexp-in-string "[^[:alnum:]._-]+" "-" branch))
+
+(defun agent-shell-deck-worktree-sibling-location (root branch)
+  "Return ROOT-worktrees/BRANCH, next to the repository at ROOT.
+Keeps worktrees out of the main checkout, so tools that search the
+repository do not see them."
+  (let ((root (directory-file-name (expand-file-name root))))
+    (file-name-as-directory
+     (expand-file-name (agent-shell-deck-worktree--slug branch)
+                       (concat root "-worktrees")))))
+
+(defun agent-shell-deck-worktree-inside-location (root branch)
+  "Return ROOT/.agent-shell/worktrees/BRANCH, inside the repository.
+This is where agent-shell's own `agent-shell-new-worktree-shell' puts
+worktrees; the directory should be ignored by Git."
+  (file-name-as-directory
+   (expand-file-name (agent-shell-deck-worktree--slug branch)
+                     (expand-file-name ".agent-shell/worktrees" root))))
+
+;;;; Git
+
+(defun agent-shell-deck-worktree--git (directory &rest args)
+  "Run git with ARGS in DIRECTORY; return (EXIT-CODE OUTPUT ERRORS).
+OUTPUT is standard output and ERRORS standard error, both trimmed, kept
+apart so warnings never end up in parsed output."
+  (let ((default-directory (file-name-as-directory directory))
+        (process-environment (append '("GIT_DIR" "GIT_WORK_TREE") process-environment))
+        (coding-system-for-read 'utf-8-unix)
+        (errors (make-temp-file "agent-shell-deck-git-")))
+    (unwind-protect
+        (with-temp-buffer
+          (let ((code (condition-case err
+                          (apply #'process-file "git" nil (list t errors) nil args)
+                        (file-missing
+                         (user-error "Cannot run git: %s" (error-message-string err))))))
+            (list code
+                  (string-trim (buffer-string))
+                  (with-temp-buffer
+                    (insert-file-contents errors)
+                    (string-trim (buffer-string))))))
+      (delete-file errors))))
+
+(defun agent-shell-deck-worktree--git-ok (directory &rest args)
+  "Run git with ARGS in DIRECTORY; return its output or signal a user error."
+  (pcase-let ((`(,code ,output ,errors) (apply #'agent-shell-deck-worktree--git directory args)))
+    (unless (eq code 0)
+      (user-error "Git %s failed: %s" (string-join args " ")
+                  (if (string-empty-p errors) output errors)))
+    output))
+
+(defun agent-shell-deck-worktree--main-root (directory)
+  "Return the main worktree root of the repository containing DIRECTORY.
+Signal a user error for remote directories, outside a Git repository,
+and for layouts without a .git directory in the main checkout (bare
+repositories, submodules, separate Git directories)."
+  (when (file-remote-p directory)
+    (user-error "Worktrees on remote directories are not supported: %s" directory))
+  (unless (file-directory-p directory)
+    (user-error "Not a directory: %s" directory))
+  (pcase-let ((`(,code ,common ,_)
+               (agent-shell-deck-worktree--git
+                directory "rev-parse" "--path-format=absolute" "--git-common-dir")))
+    (unless (eq code 0)
+      (user-error "Not in a Git repository: %s" (abbreviate-file-name directory)))
+    (let ((common (directory-file-name common)))
+      (unless (equal (file-name-nondirectory common) ".git")
+        (user-error "Unsupported repository layout (Git directory %s is not a .git \
+directory of a checkout)" common))
+      (file-name-directory common))))
+
+(defun agent-shell-deck-worktree--branches (root &optional remote)
+  "Return the local branch names of the repository at ROOT.
+With REMOTE non-nil, return remote-tracking branch names without their
+remote, instead."
+  (split-string (agent-shell-deck-worktree--git-ok
+                 root "for-each-ref"
+                 (if remote "--format=%(refname:lstrip=3)" "--format=%(refname:lstrip=2)")
+                 (if remote "refs/remotes" "refs/heads"))
+                "\n" t))
+
+(defun agent-shell-deck-worktree--worktrees (root)
+  "Return the existing worktree roots of the repository at ROOT, main first.
+Worktrees whose directory is gone (prunable) are left out."
+  (delq nil
+        (mapcar (lambda (entry)
+                  (unless (string-match-p "^prunable" entry)
+                    (file-name-as-directory
+                     (string-remove-prefix "worktree " (car (split-string entry "\n"))))))
+                (split-string (agent-shell-deck-worktree--git-ok
+                               root "worktree" "list" "--porcelain")
+                              "\n\n" t))))
+
+(defun agent-shell-deck-worktree--current-branch (directory)
+  "Return the branch checked out in DIRECTORY, or \"HEAD\" if detached."
+  (let ((branch (agent-shell-deck-worktree--git-ok directory "branch" "--show-current")))
+    (if (string-empty-p branch) "HEAD" branch)))
+
+(defun agent-shell-deck-worktree-add-args (path branch &optional base)
+  "Return the git arguments adding a worktree at PATH for BRANCH.
+With BASE non-nil, create BRANCH from BASE; otherwise check out BRANCH,
+which must exist locally or, for Git to create it, as a remote-tracking
+branch.  Path and base follow --end-of-options, so neither can be read
+as an option."
+  (if base
+      (list "worktree" "add" "-b" branch "--end-of-options" (expand-file-name path) base)
+    (list "worktree" "add" "--end-of-options" (expand-file-name path) branch)))
+
+(defun agent-shell-deck-worktree--uncommitted (root)
+  "Return the number of uncommitted changes in the worktree at ROOT."
+  (length (split-string (agent-shell-deck-worktree--git-ok
+                         root "status" "--porcelain")
+                        "\n" t)))
+
+;;;; Commands
+
+(defun agent-shell-deck-worktree-create (root branch path &optional base)
+  "Create a worktree of the repository at ROOT at PATH for BRANCH.
+With BASE non-nil, create BRANCH from BASE.  Return PATH as a directory
+name.  Signal a user error, changing nothing, if PATH exists, BRANCH or
+BASE is invalid, or Git refuses."
+  (let ((path (file-name-as-directory (expand-file-name path))))
+    (when (file-exists-p path)
+      (user-error "Worktree directory already exists: %s" path))
+    (agent-shell-deck-worktree--git-ok root "check-ref-format" "--branch" branch)
+    (when base
+      (agent-shell-deck-worktree--git-ok
+       root "rev-parse" "--verify" "--quiet" "--end-of-options" (concat base "^{commit}")))
+    (apply #'agent-shell-deck-worktree--git-ok
+           root (agent-shell-deck-worktree-add-args path branch base))
+    (agent-shell-deck-clear-cache)
+    path))
+
+(defun agent-shell-deck-worktree--read-args ()
+  "Read the arguments of `agent-shell-deck-worktree-new'."
+  (let* ((directory (agent-shell-deck--default-directory))
+         (root (agent-shell-deck-worktree--main-root directory))
+         (_ (unless (eq 0 (car (agent-shell-deck-worktree--git
+                                root "rev-parse" "--verify" "--quiet" "HEAD")))
+              (user-error "Repository %s has no commits yet" (abbreviate-file-name root))))
+         (branches (agent-shell-deck-worktree--branches root))
+         (remote (agent-shell-deck-worktree--branches root t))
+         (branch (string-trim (completing-read "Branch (new or existing): "
+                                               (seq-uniq (append branches remote)))))
+         (_ (when (string-empty-p branch) (user-error "Branch name must not be empty")))
+         (base (unless (or (member branch branches) (member branch remote))
+                 (completing-read (format "Create %s from: " branch) branches nil nil nil nil
+                                  (agent-shell-deck-worktree--current-branch directory))))
+         (proposed (funcall agent-shell-deck-worktree-location-function root branch))
+         (path (read-directory-name (format "Worktree directory (default %s): "
+                                            (abbreviate-file-name proposed))
+                                    (file-name-directory (directory-file-name proposed))
+                                    proposed)))
+    (list root branch (and base (if (string-empty-p base) "HEAD" base)) path
+          (agent-shell-deck-compat-select-config "Agent: "))))
+
+;;;###autoload
+(defun agent-shell-deck-worktree-new (root branch base path config)
+  "Create a Git worktree and start an agent with CONFIG in it.
+ROOT is the main worktree of the repository.  BRANCH is checked out at
+PATH; with BASE non-nil, BRANCH is created from BASE, otherwise it must
+be an existing branch not checked out elsewhere (or a remote-tracking
+branch, from which Git creates it).
+
+Interactively, the repository is that of the session at point or the
+current buffer.  A new branch is created from a base read with
+completion, defaulting to the branch checked out there.  Uncommitted
+changes are not carried over; the number left behind is reported."
+  (interactive (agent-shell-deck-worktree--read-args))
+  (let* ((dirty (agent-shell-deck-worktree--uncommitted root))
+         (path (agent-shell-deck-worktree-create root branch path base)))
+    (message "Created worktree %s on %s%s"
+             (abbreviate-file-name path) branch
+             (if (> dirty 0)
+                 (format "; %d uncommitted change%s in %s not included"
+                         dirty (if (= dirty 1) "" "s") (abbreviate-file-name root))
+               ""))
+    (condition-case err
+        (agent-shell-deck--start path config nil)
+      (error
+       (user-error "Worktree %s on branch %s was created, but the agent did not start: %s"
+                   (abbreviate-file-name path) branch (error-message-string err))))))
+
+(defun agent-shell-deck-worktree--sessions-in (path)
+  "Return the live sessions whose directory is inside PATH."
+  (seq-filter (lambda (session)
+                (file-in-directory-p (agent-shell-deck-session-directory session) path))
+              (agent-shell-deck-sessions)))
+
+(defun agent-shell-deck-worktree--read-path ()
+  "Read a linked worktree to remove, defaulting to the session at point's."
+  (or (when-let* ((buffer (agent-shell-deck--session-at-point)))
+        (agent-shell-deck-location-worktree
+         (agent-shell-deck-session-location (agent-shell-deck-session buffer))))
+      (let* ((root (agent-shell-deck-worktree--main-root (agent-shell-deck--default-directory)))
+             (linked (cdr (agent-shell-deck-worktree--worktrees root))))
+        (unless linked
+          (user-error "No linked worktrees in %s" (abbreviate-file-name root)))
+        (expand-file-name
+         (completing-read "Remove worktree: " (mapcar #'abbreviate-file-name linked) nil t)))))
+
+;;;###autoload
+(defun agent-shell-deck-worktree-remove (path)
+  "Remove the linked worktree at PATH after confirmation.
+Sessions running in it are listed in the confirmation and killed first.
+The main worktree is never removed.  Uses `git worktree remove' without
+--force, so Git refuses to remove a worktree with modified or untracked
+files, and nothing is changed.  The branch is kept.
+
+Interactively, PATH is the worktree of the session at point, or read."
+  (interactive (list (agent-shell-deck-worktree--read-path)))
+  (let* ((path (file-name-as-directory (expand-file-name path)))
+         (root (agent-shell-deck-worktree--main-root path))
+         (sessions (agent-shell-deck-worktree--sessions-in path)))
+    (when (file-equal-p path root)
+      (user-error "Refusing to remove the main worktree %s" (abbreviate-file-name root)))
+    (when (yes-or-no-p
+           (format "Remove worktree %s (its branch is kept)%s? "
+                   (abbreviate-file-name path)
+                   (if sessions
+                       (format ", killing session%s %s" (if (cdr sessions) "s" "")
+                               (mapconcat #'agent-shell-deck-session-name sessions ", "))
+                     "")))
+      (dolist (session sessions)
+        (unless (kill-buffer (agent-shell-deck-session-buffer session))
+          (user-error "Session %s was not killed; worktree kept"
+                      (agent-shell-deck-session-name session))))
+      (pcase-let ((`(,code ,output ,errors)
+                   (agent-shell-deck-worktree--git root "worktree" "remove"
+                                                   "--end-of-options" path)))
+        (unless (eq code 0)
+          (user-error "Worktree not removed, its files are unchanged: %s"
+                      (if (string-empty-p errors) output errors))))
+      (agent-shell-deck-clear-cache)
+      (agent-shell-deck--schedule-update)
+      (message "Removed worktree %s" (abbreviate-file-name path)))))
+
+;;;###autoload
+(defun agent-shell-deck-worktree-status (buffer)
+  "Show the version-control status of session BUFFER's checkout.
+Uses Magit when it is installed, otherwise `vc-dir'."
+  (interactive (list (agent-shell-deck--session-dwim "Status of session: ")))
+  (let* ((session (agent-shell-deck-session buffer))
+         (location (agent-shell-deck-session-location session))
+         (directory (or (agent-shell-deck-location-worktree location)
+                        (agent-shell-deck-location-root location)
+                        (agent-shell-deck-session-directory session))))
+    (if (require 'magit nil t)
+        (magit-status-setup-buffer directory)
+      (vc-dir directory))))
+
+(provide 'agent-shell-deck-worktree)
+;;; agent-shell-deck-worktree.el ends here

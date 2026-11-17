@@ -59,5 +59,5 @@ commit.
 
 - [x] Phase 1 (core and dashboard)
 - [x] Phase 2 (workspace)
-- [ ] Phase 3
+- [x] Phase 3 (worktrees; attention navigation, mode line and notifications landed in phase 1)
 - [ ] Phase 4

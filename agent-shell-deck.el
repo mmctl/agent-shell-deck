@@ -838,6 +838,7 @@ the command cycles through them."
 
 (declare-function agent-shell-deck "agent-shell-deck-dashboard")
 (declare-function agent-shell-deck-workspace "agent-shell-deck-workspace")
+(declare-function agent-shell-deck-worktree-new "agent-shell-deck-worktree")
 
 ;;;###autoload (autoload 'agent-shell-deck-command-map "agent-shell-deck" nil t 'keymap)
 (defvar-keymap agent-shell-deck-command-map
@@ -851,7 +852,8 @@ Bind it to a key of your choice, for example:
   "n" #'agent-shell-deck-new
   "r" #'agent-shell-deck-resume
   "j" #'agent-shell-deck-next
-  "v" #'agent-shell-deck-visit)
+  "v" #'agent-shell-deck-visit
+  "t" #'agent-shell-deck-worktree-new)
 
 (provide 'agent-shell-deck)
 ;;; agent-shell-deck.el ends here

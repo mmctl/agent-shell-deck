@@ -1,0 +1,231 @@
+;;; agent-shell-deck-compat.el --- agent-shell integration boundary -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 Matthias Meijers
+
+;; Author: Matthias Meijers <kernel@mmeijers.com>
+;; URL: https://github.com/mmctl/agent-shell-deck
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; This file is not part of GNU Emacs.
+
+;; This program is free software; you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+
+;; This program is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+
+;; Every call into `agent-shell' made by agent-shell-deck goes through
+;; this file.  The rest of the package never touches agent-shell symbols,
+;; so an upstream change is absorbed here.
+;;
+;; Private upstream definitions are used in exactly four places, each
+;; marked "PRIVATE" below and explained in docs/architecture.md:
+;;
+;; - `agent-shell--state' as the argument `agent-shell-get-model-name'
+;;   requires;
+;; - the session title stored in that state;
+;; - the agent process stored in that state's ACP client;
+;; - `agent-shell-viewport--shell-buffer', to map a viewport to its shell.
+;;
+;; Those uses fail soft: a structural change upstream yields nil, which
+;; the UI shows as an empty column or an unacknowledged session, rather
+;; than an error.
+
+;;; Code:
+
+(require 'agent-shell)
+(require 'cl-lib)
+(require 'map)
+(require 'seq)
+
+(defun agent-shell-deck-compat-buffers ()
+  "Return the live agent shell buffers, most recently used first."
+  (seq-filter #'buffer-live-p (agent-shell-buffers)))
+
+(defun agent-shell-deck-compat-shell-p (buffer)
+  "Return non-nil if BUFFER is a live agent shell buffer."
+  (and (buffer-live-p buffer)
+       (provided-mode-derived-p (buffer-local-value 'major-mode buffer)
+                                'agent-shell-mode)))
+
+(defun agent-shell-deck-compat-shell-for-buffer (buffer)
+  "Return the agent shell buffer that BUFFER shows, or nil.
+BUFFER may be a shell buffer or one of its viewport buffers."
+  (cond
+   ((agent-shell-deck-compat-shell-p buffer) buffer)
+   ((and (buffer-live-p buffer)
+         (provided-mode-derived-p (buffer-local-value 'major-mode buffer)
+                                  '(agent-shell-viewport-view-mode
+                                    agent-shell-viewport-edit-mode)))
+    ;; PRIVATE: the public `agent-shell-shell-buffer' falls back to a
+    ;; shell of the current project when the viewport has none, which can
+    ;; call the user's `agent-shell-cwd-function' and pick the wrong
+    ;; shell.  This runs from window change hooks, so use the exact
+    ;; derivation without fallback.
+    (let ((shell (and (fboundp 'agent-shell-viewport--shell-buffer)
+                      (ignore-errors (agent-shell-viewport--shell-buffer buffer)))))
+      (and (agent-shell-deck-compat-shell-p shell) shell)))))
+
+(defun agent-shell-deck-compat-status (buffer)
+  "Return the upstream status of shell BUFFER.
+The value is `busy', `blocked' or `ready', or nil if it cannot be read."
+  (ignore-errors (agent-shell-status :shell-buffer buffer)))
+
+(defun agent-shell-deck-compat-session-id (buffer)
+  "Return the ACP session id of shell BUFFER, or nil before one exists."
+  (ignore-errors (agent-shell-session-id :shell-buffer buffer)))
+
+(defun agent-shell-deck-compat-initialized-p (buffer)
+  "Return non-nil once shell BUFFER has finished initializing.
+That covers the ACP handshake, authentication and session setup."
+  (ignore-errors (agent-shell-initialized-p :shell-buffer buffer)))
+
+(defun agent-shell-deck-compat--state (buffer)
+  "Return the private state alist of shell BUFFER, or nil.
+PRIVATE: `agent-shell--state' is internal to agent-shell."
+  (let ((state (buffer-local-value 'agent-shell--state buffer)))
+    (and (listp state) state)))
+
+(defun agent-shell-deck-compat-title (buffer)
+  "Return the session title of shell BUFFER, or nil.
+PRIVATE: no public accessor exists; `session-title-changed' events only
+report later changes."
+  (ignore-errors
+    (let ((title (map-nested-elt (agent-shell-deck-compat--state buffer)
+                                 '(:session :title))))
+      (and (stringp title) (not (string-empty-p title)) title))))
+
+(defun agent-shell-deck-compat-model (buffer)
+  "Return the current model name of shell BUFFER, or nil.
+PRIVATE: `agent-shell-get-model-name' is public but takes the internal
+state alist as its argument."
+  (ignore-errors
+    (when-let* ((state (agent-shell-deck-compat--state buffer))
+                (name (with-current-buffer buffer
+                        (agent-shell-get-model-name state))))
+      (and (stringp name) (not (string-empty-p name)) name))))
+
+(defun agent-shell-deck-compat-agent-name (buffer)
+  "Return the display name of the agent behind shell BUFFER, or nil."
+  (ignore-errors
+    (when-let* ((config (agent-shell-get-config buffer)))
+      (or (map-elt config :mode-line-name)
+          (map-elt config :buffer-name)
+          (when-let* ((id (map-elt config :identifier)))
+            (format "%s" id))))))
+
+(defun agent-shell-deck-compat-process (buffer)
+  "Return the agent process of shell BUFFER, or nil if none was started.
+PRIVATE: the ACP client and its process are internal to agent-shell and
+acp.el, and no event reports the process exiting while the agent is
+idle."
+  (ignore-errors
+    (let ((process (map-nested-elt (agent-shell-deck-compat--state buffer)
+                                   '(:client :process))))
+      (and (processp process) process))))
+
+(defun agent-shell-deck-compat-watch-process (buffer function)
+  "Call FUNCTION with BUFFER once the agent process of BUFFER ends.
+Return non-nil if a process was found and is now watched.  Watching the
+same process again is a no-op.  The process sentinel installed by acp.el
+keeps running first; FUNCTION is added after it with `add-function', on
+that process object only."
+  (when-let* ((process (agent-shell-deck-compat-process buffer)))
+    (unless (process-get process 'agent-shell-deck-watched)
+      (process-put process 'agent-shell-deck-watched t)
+      (add-function :after (process-sentinel process)
+                    (lambda (proc _event)
+                      (unless (process-live-p proc)
+                        (funcall function buffer)))))
+    t))
+
+(defconst agent-shell-deck-compat-events
+  '(init-finished prompt-ready session-selected input-submitted turn-complete
+    permission-request permission-response elicitation-request
+    elicitation-response error session-title-changed config-option-update
+    clean-up)
+  "Upstream events that can change what agent-shell-deck displays.
+Other events, notably the per-chunk streaming ones, are dropped before
+they reach the rest of the package.")
+
+(defun agent-shell-deck-compat-subscribe (buffer function)
+  "Subscribe FUNCTION to the events of shell BUFFER; return a token.
+FUNCTION is called with BUFFER, the event symbol, and the event's data
+alist, for events in `agent-shell-deck-compat-events' only."
+  (agent-shell-subscribe-to
+   :shell-buffer buffer
+   :on-event (lambda (event)
+               (let ((type (map-elt event :event)))
+                 (when (memq type agent-shell-deck-compat-events)
+                   (funcall function buffer type (map-elt event :data)))))))
+
+(defun agent-shell-deck-compat-unsubscribe (buffer token)
+  "Remove the subscription TOKEN from shell BUFFER, if still possible."
+  (when (agent-shell-deck-compat-shell-p buffer)
+    (with-current-buffer buffer
+      (ignore-errors (agent-shell-unsubscribe :subscription token)))))
+
+(defun agent-shell-deck-compat-add-shell-hook (function)
+  "Call FUNCTION in every agent shell buffer created from now on."
+  (add-hook 'agent-shell-mode-hook function))
+
+(defun agent-shell-deck-compat-remove-shell-hook (function)
+  "Stop calling FUNCTION for new agent shell buffers."
+  (remove-hook 'agent-shell-mode-hook function))
+
+(defun agent-shell-deck-compat-interrupt (buffer)
+  "Interrupt the agent of shell BUFFER, asking first as agent-shell does."
+  (with-current-buffer buffer
+    (agent-shell-interrupt)))
+
+(defun agent-shell-deck-compat-restart (buffer &optional session-id)
+  "Restart shell BUFFER, resuming SESSION-ID if non-nil.
+The old buffer is killed and a new one started with the same agent and
+directory; agent-shell asks first if the agent is busy."
+  (with-current-buffer buffer
+    (agent-shell-restart :session-id session-id)))
+
+(defun agent-shell-deck-compat-rename (buffer name)
+  "Rename shell BUFFER to NAME, uniquified if taken.
+Goes through shell-maker so the shell keeps the name across restarts."
+  (shell-maker-set-buffer-name buffer name))
+
+(defun agent-shell-deck-compat-select-config (prompt)
+  "Read an agent configuration with PROMPT."
+  (or (agent-shell-select-config :prompt prompt)
+      (user-error "No agent configuration selected")))
+
+(defun agent-shell-deck-compat-display (buffer &optional action)
+  "Display shell BUFFER and select its window.
+Use the display ACTION if non-nil, else `agent-shell-display-action',
+as agent-shell itself does.  A window already showing BUFFER is reused."
+  (select-window (or (get-buffer-window buffer)
+                     (display-buffer buffer (or action agent-shell-display-action))
+                     (user-error "Cannot display %s" (buffer-name buffer)))))
+
+(cl-defun agent-shell-deck-compat-start (&key directory config resume)
+  "Start an agent shell in DIRECTORY with agent CONFIG; return its buffer.
+With RESUME non-nil, let the agent offer earlier sessions for DIRECTORY
+to resume (agent-shell's `prompt' session strategy); otherwise always
+start a new session.  The shell is displayed through
+`agent-shell-display-action', or `display-buffer-overriding-action' if
+the caller binds it."
+  (unless (file-directory-p directory)
+    (user-error "Cannot start agent: not a directory: %s" directory))
+  (let* ((directory (file-name-as-directory (expand-file-name directory)))
+         (default-directory directory)
+         (agent-shell-cwd-function (lambda () directory))
+         (agent-shell-session-strategy (if resume 'prompt 'new)))
+    (agent-shell-start :config config)))
+
+(provide 'agent-shell-deck-compat)
+;;; agent-shell-deck-compat.el ends here

@@ -1,0 +1,201 @@
+;;; agent-shell-deck-integration-test.el --- Tests against real agent-shell -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; These tests run the installed agent-shell against test/mock-acp-agent.py,
+;; so they exercise the real event stream, status API and the private
+;; state reads in agent-shell-deck-compat.el.  They are skipped when
+;; python3 is not available.
+
+;;; Code:
+
+(require 'ert)
+(require 'agent-shell-deck)
+(require 'agent-shell-deck-dashboard)
+
+;; Keep shell-maker history and agent-shell state out of the user's
+;; configuration directory.
+(setq user-emacs-directory
+      (file-name-as-directory (make-temp-file "deck-test-emacs-" t)))
+(setq shell-maker-root-path user-emacs-directory)
+
+(defconst agent-shell-deck-test--mock-agent
+  (expand-file-name "mock-acp-agent.py"
+                    (file-name-directory (or load-file-name buffer-file-name)))
+  "Path of the mock ACP agent.")
+
+(defun agent-shell-deck-test--mock-config ()
+  "Return an agent-shell config running the mock agent."
+  (agent-shell-make-agent-config
+   :identifier 'mock
+   :mode-line-name "Mock"
+   :buffer-name "Mock"
+   :shell-prompt "Mock> "
+   :shell-prompt-regexp "Mock> "
+   :client-maker (lambda (buffer)
+                   (acp-make-client :command "python3"
+                                    :command-params (list agent-shell-deck-test--mock-agent)
+                                    :context-buffer buffer))))
+
+(defun agent-shell-deck-test--wait (predicate &optional timeout)
+  "Process events until PREDICATE returns non-nil; fail after TIMEOUT seconds."
+  (let ((deadline (+ (float-time) (or timeout 10))))
+    (while (and (not (funcall predicate)) (< (float-time) deadline))
+      (accept-process-output nil 0.05))
+    (should (funcall predicate))))
+
+(defun agent-shell-deck-test--state (buffer)
+  "Return the displayed state of shell BUFFER."
+  (agent-shell-deck-session-state (agent-shell-deck-session buffer)))
+
+(defun agent-shell-deck-test--submit (buffer text)
+  "Submit TEXT as a prompt in shell BUFFER, then look elsewhere.
+Submitting displays the shell; a shell being looked at is not marked."
+  (agent-shell-insert :text text :submit t :shell-buffer buffer)
+  (switch-to-buffer "*deck-test-other*"))
+
+(defmacro agent-shell-deck-test--with-shell (var &rest body)
+  "Start a mock agent shell bound to VAR, run BODY, then clean up."
+  (declare (indent 1))
+  `(progn
+     (skip-unless (executable-find "python3"))
+     (let* ((agent-shell-deck-notify-function nil)
+            (agent-shell-confirm-interrupt nil)
+            (agent-shell-inhibit-system-sleep nil)
+            (shell-maker-prompt-before-killing-buffer nil)
+            (agent-shell-show-welcome-message nil)
+            (agent-shell-transcript-file-path-function nil)
+            (directory (make-temp-file "deck-test-" t))
+            (,var nil))
+       (unwind-protect
+           (progn
+             (agent-shell-deck-mode 1)
+             (setq ,var (agent-shell-deck-compat-start
+                         :directory directory
+                         :config (agent-shell-deck-test--mock-config)))
+             ;; Viewing the shell would acknowledge it; look elsewhere.
+             (switch-to-buffer (get-buffer-create "*deck-test-other*"))
+             (agent-shell-deck-test--wait
+              (lambda () (eq (agent-shell-deck-test--state ,var) 'ready)))
+             ,@body)
+         (when (buffer-live-p ,var)
+           (let ((kill-buffer-query-functions nil))
+             (kill-buffer ,var)))
+         (agent-shell-deck-mode -1)
+         (delete-directory directory t)))))
+
+(ert-deftest agent-shell-deck-integration-session-fields ()
+  (agent-shell-deck-test--with-shell shell
+    (let ((session (agent-shell-deck-session shell)))
+      (should (equal (agent-shell-deck-session-agent session) "Mock"))
+      (should (equal (agent-shell-deck-session-model session) "Mock Model"))
+      (should (eq (agent-shell-deck-session-status session) 'ready))
+      (should-not (agent-shell-deck-session-attention-p session))
+      (should (memq shell (mapcar #'agent-shell-deck-session-buffer
+                                  (agent-shell-deck-sessions)))))))
+
+(ert-deftest agent-shell-deck-integration-turn-marks-unread ()
+  (agent-shell-deck-test--with-shell shell
+    (agent-shell-deck-test--submit shell "hello")
+    (agent-shell-deck-test--wait
+     (lambda () (eq (agent-shell-deck-test--state shell) 'unread)))
+    (should (equal (agent-shell-deck-compat-title shell) "hello"))
+    (should (agent-shell-deck-session-attention-p (agent-shell-deck-session shell)))
+    ;; Visiting the shell acknowledges it.
+    ;; Batch frames never have input focus; pretend this one does.
+    (cl-letf (((symbol-function 'frame-focus-state) (lambda (&rest _) t)))
+      (switch-to-buffer shell)
+      (run-hook-with-args 'window-buffer-change-functions (selected-frame)))
+    (should (eq (agent-shell-deck-test--state shell) 'ready))))
+
+(ert-deftest agent-shell-deck-integration-permission ()
+  (agent-shell-deck-test--with-shell shell
+    (agent-shell-deck-test--submit shell "permission")
+    (agent-shell-deck-test--wait
+     (lambda () (eq (agent-shell-deck-test--state shell) 'permission)))
+    (should (agent-shell-deck-session-attention-p (agent-shell-deck-session shell)))
+    (agent-shell-deck-compat-interrupt shell)
+    (agent-shell-deck-test--wait
+     (lambda () (eq (agent-shell-deck-test--state shell) 'ready)))))
+
+(ert-deftest agent-shell-deck-integration-interrupt-is-not-unread ()
+  (agent-shell-deck-test--with-shell shell
+    (agent-shell-deck-test--submit shell "slow")
+    (agent-shell-deck-test--wait
+     (lambda () (eq (agent-shell-deck-test--state shell) 'working)))
+    (agent-shell-deck-interrupt shell)
+    (agent-shell-deck-test--wait
+     (lambda () (eq (agent-shell-deck-test--state shell) 'ready)))
+    (should-not (agent-shell-deck-session-mark (agent-shell-deck-session shell)))))
+
+(ert-deftest agent-shell-deck-integration-error-marks-failed ()
+  (agent-shell-deck-test--with-shell shell
+    (agent-shell-deck-test--submit shell "fail")
+    (agent-shell-deck-test--wait
+     (lambda () (eq (agent-shell-deck-test--state shell) 'failed)))
+    (should (equal (agent-shell-deck-session-detail (agent-shell-deck-session shell))
+                   "mock failure"))))
+
+(ert-deftest agent-shell-deck-integration-process-exit ()
+  (agent-shell-deck-test--with-shell shell
+    (agent-shell-deck-test--submit shell "exit")
+    (agent-shell-deck-test--wait
+     (lambda () (eq (agent-shell-deck-test--state shell) 'exited)))
+    (should (agent-shell-deck-session-attention-p (agent-shell-deck-session shell)))
+    (agent-shell-deck-acknowledge shell)
+    (should (eq (agent-shell-deck-test--state shell) 'exited))
+    (should-not (agent-shell-deck-session-attention-p (agent-shell-deck-session shell)))))
+
+(ert-deftest agent-shell-deck-integration-kill-removes-session ()
+  (agent-shell-deck-test--with-shell shell
+    (let ((kill-buffer-query-functions nil))
+      (kill-buffer shell))
+    (should-not (seq-some (lambda (s) (eq (agent-shell-deck-session-buffer s) shell))
+                          (agent-shell-deck-sessions)))))
+
+(ert-deftest agent-shell-deck-integration-dashboard-updates ()
+  (agent-shell-deck-test--with-shell shell
+    (let ((dashboard (agent-shell-deck-dashboard-buffer "*deck-test-dashboard*")))
+      (unwind-protect
+          (progn
+            (agent-shell-deck-test--submit shell "hello")
+            (agent-shell-deck-test--wait
+             (lambda ()
+               (with-current-buffer dashboard
+                 (save-excursion
+                   (goto-char (point-min))
+                   (re-search-forward "^Needs attention (1)" nil t))))))
+        (kill-buffer dashboard)))))
+
+(ert-deftest agent-shell-deck-integration-viewport-resolves-to-shell ()
+  (agent-shell-deck-test--with-shell shell
+    (let ((viewport (get-buffer-create (concat (buffer-name shell) " [viewport]")))
+          (orphan (get-buffer-create "unrelated [viewport]")))
+      (unwind-protect
+          (progn
+            ;; Only the major mode matters to the resolution.
+            (with-current-buffer viewport (setq major-mode 'agent-shell-viewport-view-mode))
+            (with-current-buffer orphan (setq major-mode 'agent-shell-viewport-view-mode))
+            (should (eq (agent-shell-deck-compat-shell-for-buffer viewport) shell))
+            (should (eq (agent-shell-deck-compat-shell-for-buffer shell) shell))
+            (should-not (agent-shell-deck-compat-shell-for-buffer orphan)))
+        (kill-buffer viewport)
+        (kill-buffer orphan)))))
+
+(ert-deftest agent-shell-deck-integration-reload-tracks-new-buffer ()
+  (agent-shell-deck-test--with-shell shell
+    (agent-shell-deck-test--submit shell "hello")
+    (agent-shell-deck-test--wait
+     (lambda () (eq (agent-shell-deck-test--state shell) 'unread)))
+    (let ((name (buffer-name shell)))
+      (agent-shell-deck-reload shell)
+      (should-not (buffer-live-p shell))
+      (let ((new (get-buffer name)))
+        (should (agent-shell-deck-compat-shell-p new))
+        (should (buffer-local-value 'agent-shell-deck--token new))
+        (setq shell new)
+        (agent-shell-deck-test--wait
+         (lambda () (memq (agent-shell-deck-test--state new) '(ready starting))))))))
+
+(provide 'agent-shell-deck-integration-test)
+;;; agent-shell-deck-integration-test.el ends here

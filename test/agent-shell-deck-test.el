@@ -1,0 +1,622 @@
+;;; agent-shell-deck-test.el --- Unit tests for agent-shell-deck -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Unit tests replace the agent-shell boundary (agent-shell-deck-compat-*)
+;; with a fake whose state each test controls.  Everything above that
+;; boundary runs for real.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'agent-shell-deck)
+(require 'agent-shell-deck-dashboard)
+
+;;;; Fake agent-shell boundary
+
+(defvar agent-shell-deck-test--fake nil
+  "Alist from fake shell buffer to its plist of upstream state.")
+
+(defun agent-shell-deck-test--get (buffer key)
+  "Return fake upstream KEY of BUFFER."
+  (plist-get (alist-get buffer agent-shell-deck-test--fake) key))
+
+(defun agent-shell-deck-test--put (buffer key value)
+  "Set fake upstream KEY of BUFFER to VALUE."
+  (setf (alist-get buffer agent-shell-deck-test--fake)
+        (plist-put (alist-get buffer agent-shell-deck-test--fake) key value)))
+
+(defmacro agent-shell-deck-test--with-fake (&rest body)
+  "Run BODY with the compat layer replaced by the fake."
+  (declare (indent 0))
+  `(let ((agent-shell-deck-test--fake nil)
+         (agent-shell-deck-notify-function nil)
+         (agent-shell-deck-update-functions nil))
+     (cl-letf (((symbol-function 'agent-shell-deck-compat-buffers)
+                (lambda () (seq-filter #'buffer-live-p
+                                       (mapcar #'car agent-shell-deck-test--fake))))
+               ((symbol-function 'agent-shell-deck-compat-shell-p)
+                (lambda (b) (and (buffer-live-p b) (assq b agent-shell-deck-test--fake) t)))
+               ((symbol-function 'agent-shell-deck-compat-shell-for-buffer)
+                (lambda (b) (and (buffer-live-p b) (assq b agent-shell-deck-test--fake) b)))
+               ((symbol-function 'agent-shell-deck-compat-status)
+                (lambda (b) (agent-shell-deck-test--get b :status)))
+               ((symbol-function 'agent-shell-deck-compat-initialized-p)
+                (lambda (b) (not (agent-shell-deck-test--get b :starting))))
+               ((symbol-function 'agent-shell-deck-compat-session-id)
+                (lambda (b) (agent-shell-deck-test--get b :session-id)))
+               ((symbol-function 'agent-shell-deck-compat-title)
+                (lambda (b) (agent-shell-deck-test--get b :title)))
+               ((symbol-function 'agent-shell-deck-compat-model)
+                (lambda (b) (agent-shell-deck-test--get b :model)))
+               ((symbol-function 'agent-shell-deck-compat-agent-name)
+                (lambda (_) "Fake"))
+               ((symbol-function 'agent-shell-deck-compat-process)
+                (lambda (b) (agent-shell-deck-test--get b :process)))
+               ((symbol-function 'agent-shell-deck-compat-watch-process) #'ignore)
+               ((symbol-function 'agent-shell-deck-compat-subscribe)
+                (lambda (&rest _) 'token))
+               ((symbol-function 'agent-shell-deck-compat-unsubscribe) #'ignore)
+               ((symbol-function 'agent-shell-deck--schedule-update) #'ignore))
+       (unwind-protect (progn ,@body)
+         (dolist (entry agent-shell-deck-test--fake)
+           (when (buffer-live-p (car entry))
+             (kill-buffer (car entry))))))))
+
+(defun agent-shell-deck-test--shell (name &rest plist)
+  "Create fake shell buffer NAME with upstream state PLIST; track it."
+  (let ((buffer (generate-new-buffer name)))
+    (setf (alist-get buffer agent-shell-deck-test--fake)
+          (append plist (list :status 'ready)))
+    (with-current-buffer buffer
+      (setq default-directory temporary-file-directory))
+    (agent-shell-deck--track buffer)
+    buffer))
+
+(defun agent-shell-deck-test--state (buffer)
+  "Return the displayed state of fake shell BUFFER."
+  (agent-shell-deck-session-state (agent-shell-deck-session buffer)))
+
+(defun agent-shell-deck-test--event (buffer type &rest data)
+  "Deliver event TYPE with DATA (a plist) to the tracking of BUFFER."
+  (agent-shell-deck--handle-event
+   buffer type (cl-loop for (k v) on data by #'cddr collect (cons k v))))
+
+;;;; Status and state
+
+(ert-deftest agent-shell-deck-test-status-mapping ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (should (eq (agent-shell-deck-test--state shell) 'ready))
+      (agent-shell-deck-test--put shell :status 'busy)
+      (should (eq (agent-shell-deck-test--state shell) 'working))
+      (agent-shell-deck-test--put shell :status 'blocked)
+      (should (eq (agent-shell-deck-test--state shell) 'permission))
+      (agent-shell-deck-test--put shell :starting t)
+      (should (eq (agent-shell-deck-test--state shell) 'starting)))))
+
+(ert-deftest agent-shell-deck-test-blocked-on-question-is-input ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--put shell :status 'blocked)
+      (agent-shell-deck-test--event shell 'elicitation-request :request-id 1)
+      (should (eq (agent-shell-deck-test--state shell) 'input))
+      ;; A permission request alongside the question wins.
+      (agent-shell-deck-test--event shell 'permission-request :request-id 2)
+      (should (eq (agent-shell-deck-test--state shell) 'permission))
+      (agent-shell-deck-test--event shell 'permission-response :request-id 2)
+      (should (eq (agent-shell-deck-test--state shell) 'input)))))
+
+(ert-deftest agent-shell-deck-test-blocked-without-known-request-is-permission ()
+  ;; Requests made before tracking started are unknown; blocked then
+  ;; conservatively means a permission prompt, as upstream defines it.
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--put shell :status 'blocked)
+      (should (eq (agent-shell-deck-test--state shell) 'permission)))))
+
+(ert-deftest agent-shell-deck-test-dead-process-is-exited ()
+  (agent-shell-deck-test--with-fake
+    (let* ((process (make-process :name "deck-test" :command '("true")))
+           (shell (agent-shell-deck-test--shell "s" :process process)))
+      (while (process-live-p process)
+        (accept-process-output process 0.05))
+      (should (eq (agent-shell-deck-test--state shell) 'exited))
+      ;; Exit seen without an exit notification needs no attention...
+      (should-not (agent-shell-deck-session-attention-p (agent-shell-deck-session shell))))))
+
+(ert-deftest agent-shell-deck-test-exit-notification-marks-failed ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s"))
+          (agent-shell-deck-mode t))
+      (agent-shell-deck--on-exit shell)
+      (let ((session (agent-shell-deck-session shell)))
+        (should (eq (agent-shell-deck-session-state session) 'exited))
+        (should (agent-shell-deck-session-attention-p session))
+        (should (equal (agent-shell-deck-session-detail session) "agent process exited")))
+      (agent-shell-deck-acknowledge shell)
+      (should (eq (agent-shell-deck-test--state shell) 'exited))
+      (should-not (agent-shell-deck-session-attention-p (agent-shell-deck-session shell))))))
+
+(ert-deftest agent-shell-deck-test-exit-ignored-for-killed-buffer ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s"))
+          (agent-shell-deck-mode t))
+      (kill-buffer shell)
+      (agent-shell-deck--on-exit shell)
+      (should-not (agent-shell-deck-sessions)))))
+
+;;;; Event transitions and acknowledgement
+
+(ert-deftest agent-shell-deck-test-turn-complete-marks-unread ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
+      (should (eq (agent-shell-deck-test--state shell) 'unread))
+      (should-not (agent-shell-deck-session-detail (agent-shell-deck-session shell)))
+      (should (agent-shell-deck-session-attention-p (agent-shell-deck-session shell))))))
+
+(ert-deftest agent-shell-deck-test-unusual-stop-reason-is-recorded ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--event shell 'turn-complete :stop-reason "max_tokens")
+      (should (eq (agent-shell-deck-test--state shell) 'unread))
+      (should (equal (agent-shell-deck-session-detail (agent-shell-deck-session shell))
+                     "max_tokens")))))
+
+(ert-deftest agent-shell-deck-test-cancelled-turn-is-not-unread ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--event shell 'turn-complete :stop-reason "cancelled")
+      (should (eq (agent-shell-deck-test--state shell) 'ready)))))
+
+(ert-deftest agent-shell-deck-test-error-marks-failed ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--event shell 'error :message "boom")
+      (should (eq (agent-shell-deck-test--state shell) 'failed))
+      (should (equal (agent-shell-deck-session-detail (agent-shell-deck-session shell)) "boom")))))
+
+(ert-deftest agent-shell-deck-test-input-clears-mark ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
+      (agent-shell-deck-test--event shell 'input-submitted)
+      (should-not (agent-shell-deck-session-mark (agent-shell-deck-session shell))))))
+
+(ert-deftest agent-shell-deck-test-working-hides-mark ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--event shell 'error :message "boom")
+      (agent-shell-deck-test--put shell :status 'busy)
+      (should (eq (agent-shell-deck-test--state shell) 'working)))))
+
+(ert-deftest agent-shell-deck-test-watched-shell-not-marked-unread ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (cl-letf (((symbol-function 'frame-focus-state) (lambda (&rest _) t)))
+        (save-window-excursion
+          (switch-to-buffer shell)
+          (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
+          (should (eq (agent-shell-deck-test--state shell) 'ready))
+          ;; Errors are marked even when watched.
+          (agent-shell-deck-test--event shell 'error :message "boom")
+          (should (eq (agent-shell-deck-test--state shell) 'failed)))))))
+
+(ert-deftest agent-shell-deck-test-unfocused-frame-is-not-watching ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (cl-letf (((symbol-function 'frame-focus-state) (lambda (&rest _) nil)))
+        (save-window-excursion
+          (switch-to-buffer shell)
+          (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
+          (should (eq (agent-shell-deck-test--state shell) 'unread)))))))
+
+(ert-deftest agent-shell-deck-test-acknowledge-on-visit ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
+      (cl-letf (((symbol-function 'frame-focus-state) (lambda (&rest _) t)))
+        (save-window-excursion
+          (let ((agent-shell-deck-acknowledge-on-visit nil))
+            (switch-to-buffer shell)
+            (agent-shell-deck--acknowledge-selected)
+            (should (eq (agent-shell-deck-test--state shell) 'unread)))
+          (agent-shell-deck--acknowledge-selected)
+          (should (eq (agent-shell-deck-test--state shell) 'ready)))))))
+
+(ert-deftest agent-shell-deck-test-acknowledge-all ()
+  (agent-shell-deck-test--with-fake
+    (let ((a (agent-shell-deck-test--shell "a"))
+          (b (agent-shell-deck-test--shell "b")))
+      (agent-shell-deck-test--event a 'turn-complete :stop-reason "end_turn")
+      (agent-shell-deck-test--event b 'error :message "x")
+      (agent-shell-deck-acknowledge-all)
+      (should-not (seq-some #'agent-shell-deck-session-attention-p (agent-shell-deck-sessions))))))
+
+(ert-deftest agent-shell-deck-test-notification ()
+  (agent-shell-deck-test--with-fake
+    (let* ((shell (agent-shell-deck-test--shell "s"))
+           (calls nil)
+           (agent-shell-deck-notify-function (lambda (b text) (push (cons b text) calls))))
+      (agent-shell-deck-test--event shell 'permission-request :request-id 1)
+      (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
+      (should (equal (reverse calls) `((,shell . "permission requested")
+                                       (,shell . "turn complete")))))))
+
+(ert-deftest agent-shell-deck-test-events-for-killed-buffer-ignored ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (kill-buffer shell)
+      (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
+      (should-not (agent-shell-deck-sessions)))))
+
+;;;; Sorting and grouping
+
+(defun agent-shell-deck-test--session (name state &optional root changed)
+  "Return a session snapshot NAME in STATE under project ROOT, changed at CHANGED."
+  (agent-shell-deck-session--create
+   :buffer (get-buffer-create (concat " deck-test-" name))
+   :name name
+   :directory (or root "/tmp/")
+   :location (agent-shell-deck-location--create
+              :root root :name (and root (agent-shell-deck--dir-name root)))
+   :status (if (memq state '(unread failed)) 'ready state)
+   :mark (and (memq state '(unread failed)) state)
+   :changed (or changed 0)))
+
+(ert-deftest agent-shell-deck-test-sort-by-urgency-then-age ()
+  (let* ((ready (agent-shell-deck-test--session "ready" 'ready))
+         (unread-new (agent-shell-deck-test--session "unread-new" 'unread nil 20))
+         (unread-old (agent-shell-deck-test--session "unread-old" 'unread nil 10))
+         (permission (agent-shell-deck-test--session "permission" 'permission nil 30))
+         (working (agent-shell-deck-test--session "working" 'working)))
+    (should (equal (mapcar #'agent-shell-deck-session-name
+                           (agent-shell-deck-sort-sessions
+                            (list ready unread-new working unread-old permission)))
+                   '("permission" "unread-old" "unread-new" "working" "ready")))))
+
+(ert-deftest agent-shell-deck-test-grouping ()
+  (let* ((groups (agent-shell-deck-dashboard-group
+                  (list (agent-shell-deck-test--session "b1" 'ready "/src/beta/")
+                        (agent-shell-deck-test--session "loose" 'ready nil)
+                        (agent-shell-deck-test--session "a1" 'working "/src/alpha/")
+                        (agent-shell-deck-test--session "b2" 'unread "/src/beta/")))))
+    (should (equal (mapcar (lambda (g) (substring-no-properties (car g))) groups)
+                   '("Needs attention" "alpha  /src/alpha/" "beta  /src/beta/" "No project")))
+    (should (equal (mapcar #'agent-shell-deck-session-name (cdr (nth 0 groups))) '("b2")))
+    (should (equal (mapcar #'agent-shell-deck-session-name (cdr (nth 2 groups))) '("b1")))))
+
+(ert-deftest agent-shell-deck-test-grouping-empty ()
+  (should-not (agent-shell-deck-dashboard-group nil)))
+
+;;;; Locations
+
+(defmacro agent-shell-deck-test--with-dir (var &rest body)
+  "Bind VAR to a fresh temporary directory during BODY."
+  (declare (indent 1))
+  `(let ((,var (file-name-as-directory (make-temp-file "deck-loc-" t))))
+     (unwind-protect (progn (agent-shell-deck-clear-cache) ,@body)
+       (agent-shell-deck-clear-cache)
+       (delete-directory ,var t))))
+
+(defun agent-shell-deck-test--write (file contents)
+  "Write CONTENTS to FILE, creating directories."
+  (make-directory (file-name-directory file) t)
+  (with-temp-file file (insert contents)))
+
+(ert-deftest agent-shell-deck-test-location-main-worktree ()
+  (agent-shell-deck-test--with-dir dir
+    (let ((repo (expand-file-name "repo/" dir)))
+      (agent-shell-deck-test--write (expand-file-name ".git/HEAD" repo) "ref: refs/heads/main\n")
+      (make-directory (expand-file-name "sub" repo))
+      (let ((location (agent-shell-deck-location (expand-file-name "sub" repo))))
+        (should (equal (agent-shell-deck-location-root location) repo))
+        (should (equal (agent-shell-deck-location-name location) "repo"))
+        (should-not (agent-shell-deck-location-worktree location))
+        (should (equal (agent-shell-deck--git-branch (agent-shell-deck-location-gitdir location))
+                       "main"))))))
+
+(ert-deftest agent-shell-deck-test-location-linked-worktree ()
+  (agent-shell-deck-test--with-dir dir
+    (let ((repo (expand-file-name "repo/" dir))
+          (tree (expand-file-name "repo-worktrees/topic/" dir)))
+      (agent-shell-deck-test--write (expand-file-name ".git/HEAD" repo) "ref: refs/heads/main\n")
+      (agent-shell-deck-test--write (expand-file-name ".git/worktrees/topic/HEAD" repo)
+                                    "ref: refs/heads/topic\n")
+      (agent-shell-deck-test--write (expand-file-name ".git/worktrees/topic/commondir" repo)
+                                    "../..\n")
+      (agent-shell-deck-test--write (expand-file-name ".git" tree)
+                                    (concat "gitdir: " repo ".git/worktrees/topic\n"))
+      (let ((location (agent-shell-deck-location tree)))
+        (should (equal (agent-shell-deck-location-root location) repo))
+        (should (equal (agent-shell-deck-location-worktree location) tree))
+        (should (equal (agent-shell-deck--git-branch (agent-shell-deck-location-gitdir location))
+                       "topic"))))))
+
+(ert-deftest agent-shell-deck-test-location-detached-head ()
+  (agent-shell-deck-test--with-dir dir
+    (agent-shell-deck-test--write (expand-file-name ".git/HEAD" dir)
+                                  "0123456789abcdef0123456789abcdef01234567\n")
+    (should (equal (agent-shell-deck--git-branch (expand-file-name ".git" dir)) "0123456"))))
+
+(ert-deftest agent-shell-deck-test-location-malformed-git-file ()
+  (agent-shell-deck-test--with-dir dir
+    (agent-shell-deck-test--write (expand-file-name ".git" dir) "garbage")
+    (let ((location (agent-shell-deck-location dir)))
+      (should-not (agent-shell-deck-location-gitdir location)))))
+
+(ert-deftest agent-shell-deck-test-location-missing-directory ()
+  (agent-shell-deck-test--with-dir dir
+    (let ((location (agent-shell-deck-location (expand-file-name "gone/" dir))))
+      (should (agent-shell-deck-location-p location))
+      (should-not (agent-shell-deck-location-gitdir location)))))
+
+;;;; Dashboard rendering
+
+(ert-deftest agent-shell-deck-test-dashboard-renders-groups-and-rows ()
+  (agent-shell-deck-test--with-fake
+    (let ((a (agent-shell-deck-test--shell "alpha-shell" :model "M1" :title "Fix the bug"))
+          (b (agent-shell-deck-test--shell "beta-shell"))
+          (dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+      (unwind-protect
+          (with-current-buffer dashboard
+            (agent-shell-deck-test--event a 'turn-complete :stop-reason "end_turn")
+            (agent-shell-deck-dashboard--print)
+            (let ((text (buffer-string)))
+              (should (string-match-p "^Needs attention (1)" text))
+              (should (string-match-p "alpha-shell.*M1.*Fix the bug" text))
+              (should (string-match-p "review" text))
+              (should (string-match-p "beta-shell" text)))
+            (goto-char (point-min))
+            (search-forward "beta-shell")
+            (should (eq (tabulated-list-get-id) b))
+            (should (eq (agent-shell-deck--session-at-point) b)))
+        (kill-buffer dashboard)))))
+
+(ert-deftest agent-shell-deck-test-dashboard-empty ()
+  (agent-shell-deck-test--with-fake
+    (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+      (unwind-protect
+          (with-current-buffer dashboard
+            (should (string-match-p "No agent-shell sessions" (buffer-string))))
+        (kill-buffer dashboard)))))
+
+(ert-deftest agent-shell-deck-test-dashboard-compact ()
+  (agent-shell-deck-test--with-fake
+    (agent-shell-deck-test--shell "alpha-shell" :model "M1")
+    (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-sidebar*" t)))
+      (unwind-protect
+          (with-current-buffer dashboard
+            (should (string-match-p "alpha-shell" (buffer-string)))
+            (should-not (string-match-p "M1" (buffer-string))))
+        (kill-buffer dashboard)))))
+
+(ert-deftest agent-shell-deck-test-dashboard-keeps-point-on-session ()
+  (agent-shell-deck-test--with-fake
+    (let ((a (agent-shell-deck-test--shell "a-shell"))
+          (b (agent-shell-deck-test--shell "b-shell"))
+          (dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+      (ignore a)
+      (unwind-protect
+          (save-window-excursion
+            (switch-to-buffer dashboard)
+            (goto-char (point-min))
+            (search-forward "b-shell")
+            ;; b moves to the attention group at the top.
+            (agent-shell-deck-test--event b 'turn-complete :stop-reason "end_turn")
+            (agent-shell-deck-dashboard--print)
+            (should (eq (tabulated-list-get-id) b)))
+        (kill-buffer dashboard)))))
+
+(ert-deftest agent-shell-deck-test-dashboard-unhooks-when-killed ()
+  (let ((agent-shell-deck-update-functions nil))
+    (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+      (should (memq #'agent-shell-deck-dashboard--update agent-shell-deck-update-functions))
+      (kill-buffer dashboard)
+      (should-not (memq #'agent-shell-deck-dashboard--update
+                        agent-shell-deck-update-functions)))))
+
+;;;; Commands
+
+(ert-deftest agent-shell-deck-test-next-cycles-attention ()
+  (agent-shell-deck-test--with-fake
+    (let ((a (agent-shell-deck-test--shell "a"))
+          (b (agent-shell-deck-test--shell "b"))
+          (shown nil))
+      (agent-shell-deck-test--shell "idle")
+      (agent-shell-deck-test--event a 'error :message "x")
+      (agent-shell-deck-test--event b 'turn-complete :stop-reason "end_turn")
+      (cl-letf (((symbol-function 'agent-shell-deck--show)
+                 (lambda (buffer) (push buffer shown) (switch-to-buffer buffer))))
+        (save-window-excursion
+          (let ((agent-shell-deck-acknowledge-on-visit nil))
+            (agent-shell-deck-next)
+            (agent-shell-deck-next)
+            (agent-shell-deck-next))))
+      ;; failed (a) outranks unread (b); the third call wraps around.
+      (should (equal (reverse shown) (list a b a))))))
+
+(ert-deftest agent-shell-deck-test-next-with-nothing-waiting ()
+  (agent-shell-deck-test--with-fake
+    (agent-shell-deck-test--shell "idle")
+    (cl-letf (((symbol-function 'agent-shell-deck--show)
+               (lambda (_) (error "Should not display"))))
+      (agent-shell-deck-next))))
+
+(ert-deftest agent-shell-deck-test-rename-rejects-empty ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (should-error (agent-shell-deck-rename shell "  ") :type 'user-error))))
+
+(ert-deftest agent-shell-deck-test-interrupt-requires-busy ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (should-error (agent-shell-deck-interrupt shell) :type 'user-error))))
+
+(ert-deftest agent-shell-deck-test-kill-asks-first ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) nil)))
+        (agent-shell-deck-kill shell))
+      (should (buffer-live-p shell))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) t)))
+        (agent-shell-deck-kill shell))
+      (should-not (buffer-live-p shell)))))
+
+(ert-deftest agent-shell-deck-test-read-session-without-sessions ()
+  (agent-shell-deck-test--with-fake
+    (should-error (agent-shell-deck-read-session "x: ") :type 'user-error)))
+
+;;;; Mode lifecycle
+
+(ert-deftest agent-shell-deck-test-mode-cleans-up ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s"))
+          (global-mode-string nil))
+      (agent-shell-deck-mode 1)
+      (unwind-protect
+          (progn
+            (should (memq #'agent-shell-deck--track agent-shell-mode-hook))
+            (should (memq #'agent-shell-deck--acknowledge-selected
+                          (default-value 'window-buffer-change-functions)))
+            (should (memq 'agent-shell-deck-mode-line-format global-mode-string))
+            (agent-shell-deck-test--event shell 'error :message "x"))
+        (agent-shell-deck-mode -1))
+      (should-not (memq #'agent-shell-deck--track agent-shell-mode-hook))
+      (should-not (memq #'agent-shell-deck--acknowledge-selected
+                        (default-value 'window-buffer-change-functions)))
+      (should-not (memq #'agent-shell-deck--acknowledge-selected
+                        (default-value 'window-selection-change-functions)))
+      (should-not (advice-function-member-p #'agent-shell-deck--acknowledge-selected
+                                            after-focus-change-function))
+      (should-not (memq 'agent-shell-deck-mode-line-format global-mode-string))
+      (should-not agent-shell-deck--update-timer)
+      ;; Tracking state is dropped with the subscription.
+      (should-not (buffer-local-value 'agent-shell-deck--mark shell))
+      (should-not (local-variable-p 'agent-shell-deck--token shell)))))
+
+(ert-deftest agent-shell-deck-test-mode-line-count ()
+  (agent-shell-deck-test--with-fake
+    (let ((a (agent-shell-deck-test--shell "a")))
+      (agent-shell-deck-test--shell "b")
+      (agent-shell-deck--update-mode-line (agent-shell-deck-sessions))
+      (should-not agent-shell-deck--mode-line-string)
+      (agent-shell-deck-test--event a 'turn-complete :stop-reason "end_turn")
+      (agent-shell-deck--update-mode-line (agent-shell-deck-sessions))
+      (should (equal (substring-no-properties agent-shell-deck--mode-line-string)
+                     " Deck:1")))))
+
+;;;; Regressions from review
+
+(ert-deftest agent-shell-deck-test-display-events-keep-state-time ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
+      (let ((since (agent-shell-deck-session-changed (agent-shell-deck-session shell))))
+        (sleep-for 0.01)
+        (agent-shell-deck-test--event shell 'session-title-changed :title "t")
+        (agent-shell-deck-test--event shell 'config-option-update)
+        (should (equal (agent-shell-deck-session-changed (agent-shell-deck-session shell))
+                       since))))))
+
+(ert-deftest agent-shell-deck-test-read-session-empty-input ()
+  (agent-shell-deck-test--with-fake
+    (agent-shell-deck-test--shell "s")
+    (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "")))
+      (should-error (agent-shell-deck-read-session "x: ") :type 'user-error))))
+
+(ert-deftest agent-shell-deck-test-read-session-defaults-to-most-urgent ()
+  (agent-shell-deck-test--with-fake
+    (agent-shell-deck-test--shell "idle")
+    (let ((urgent (agent-shell-deck-test--shell "urgent")))
+      (agent-shell-deck-test--event urgent 'error :message "x")
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt _table _pred _require _initial _hist def) def)))
+        (should (eq (agent-shell-deck-read-session "x: ") urgent))))))
+
+(ert-deftest agent-shell-deck-test-no-auto-acknowledge-marks-watched ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s"))
+          (agent-shell-deck-acknowledge-on-visit nil))
+      (cl-letf (((symbol-function 'frame-focus-state) (lambda (&rest _) t)))
+        (save-window-excursion
+          (switch-to-buffer shell)
+          (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
+          (should (eq (agent-shell-deck-test--state shell) 'unread)))))))
+
+(ert-deftest agent-shell-deck-test-error-clears-pending ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--event shell 'elicitation-request :request-id 1)
+      (agent-shell-deck-test--event shell 'error :message "x")
+      (should-not (buffer-local-value 'agent-shell-deck--pending shell)))))
+
+(ert-deftest agent-shell-deck-test-mode-reenable-resubscribes ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s"))
+          (subscriptions 0)
+          (global-mode-string nil))
+      (cl-letf (((symbol-function 'agent-shell-deck-compat-subscribe)
+                 (lambda (&rest _) (cl-incf subscriptions) 'token)))
+        (agent-shell-deck-mode 1)
+        (agent-shell-deck-mode -1)
+        (agent-shell-deck-mode 1)
+        (unwind-protect
+            (progn
+              ;; Tracked once by the fixture; disabling dropped that
+              ;; subscription and re-enabling made exactly one new one.
+              (should (= subscriptions 1))
+              (should (local-variable-p 'agent-shell-deck--token shell)))
+          (agent-shell-deck-mode -1))))))
+
+(ert-deftest agent-shell-deck-test-dashboard-heading-line-commands ()
+  (agent-shell-deck-test--with-fake
+    (agent-shell-deck-test--shell "s")
+    (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+      (unwind-protect
+          (with-current-buffer dashboard
+            (goto-char (point-min))
+            (should-not (tabulated-list-get-id))
+            (should-error (agent-shell-deck--session-dwim "x: ") :type 'user-error)
+            (should-error (call-interactively #'agent-shell-deck-kill) :type 'user-error))
+        (kill-buffer dashboard)))))
+
+(ert-deftest agent-shell-deck-test-dashboard-keeps-heading-line ()
+  (agent-shell-deck-test--with-fake
+    (let ((a (agent-shell-deck-test--shell "a"))
+          (dashboard nil))
+      (agent-shell-deck-test--shell "b")
+      (agent-shell-deck-test--event a 'error :message "x")
+      ;; Lines: "Needs attention", a, "No project", b.
+      (setq dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*"))
+      (unwind-protect
+          (save-window-excursion
+            (switch-to-buffer dashboard)
+            (goto-char (point-min))
+            (forward-line 2)
+            (should-not (tabulated-list-get-id))
+            (agent-shell-deck-dashboard--print)
+            (should (= (line-number-at-pos) 3))
+            (should-not (tabulated-list-get-id)))
+        (kill-buffer dashboard)))))
+
+(ert-deftest agent-shell-deck-test-compact-has-no-header-text ()
+  (agent-shell-deck-test--with-fake
+    (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-sidebar*" t)))
+      (unwind-protect
+          (with-current-buffer dashboard
+            (should-not header-line-format)
+            (should (string-prefix-p "No agent-shell sessions" (buffer-string))))
+        (kill-buffer dashboard)))))
+
+(ert-deftest agent-shell-deck-test-since-column ()
+  (should (equal (agent-shell-deck-dashboard--since nil) ""))
+  (should (string-match-p "\\`[0-9][0-9]:[0-9][0-9]\\'"
+                          (agent-shell-deck-dashboard--since (current-time))))
+  (should (string-match-p "\\`[0-9-]+ [0-9:]+\\'"
+                          (agent-shell-deck-dashboard--since (time-subtract nil (* 3 86400))))))
+
+(provide 'agent-shell-deck-test)
+;;; agent-shell-deck-test.el ends here

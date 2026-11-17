@@ -1,0 +1,847 @@
+;;; agent-shell-deck.el --- Dashboard and workspace for agent-shell sessions -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 Matthias Meijers
+
+;; Author: Matthias Meijers <kernel@mmeijers.com>
+;; URL: https://github.com/mmctl/agent-shell-deck
+;; Version: 0.1.0
+;; Package-Requires: ((emacs "30.1") (agent-shell "0.96.1"))
+;; Keywords: tools, convenience, processes
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; This file is not part of GNU Emacs.
+
+;; This program is free software; you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+
+;; This program is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+
+;; agent-shell-deck supervises several concurrent agent-shell sessions:
+;; a dashboard listing every session with its state and a record of
+;; which sessions need you.
+;;
+;; This file holds the session model, event tracking, attention
+;; bookkeeping and the commands shared by the dashboard and the
+;; workspace.  Entry points:
+;;
+;;   `agent-shell-deck'            open the dashboard
+;;   `agent-shell-deck-next'       visit the next session needing you
+;;   `agent-shell-deck-mode'       global tracking mode (enabled by the
+;;                                 dashboard on demand)
+;;
+;; The state model and acknowledgement rules are described in the
+;; docstrings of `agent-shell-deck-session-state' and
+;; `agent-shell-deck-acknowledge-on-visit'.
+
+;;; Code:
+
+(require 'agent-shell-deck-compat)
+(require 'cl-lib)
+(require 'map)
+(require 'project)
+(require 'seq)
+
+;;;; Customization
+
+(defgroup agent-shell-deck nil
+  "Supervise multiple agent-shell sessions."
+  :group 'agent-shell
+  :prefix "agent-shell-deck-")
+
+(defcustom agent-shell-deck-acknowledge-on-visit t
+  "Whether selecting a session's window acknowledges it.
+When non-nil, a session marked as unread or failed is acknowledged as
+soon as its shell or viewport buffer becomes the buffer of the selected
+window.  When nil, acknowledge with `agent-shell-deck-acknowledge' or by
+submitting new input."
+  :type 'boolean)
+
+(defcustom agent-shell-deck-notify-function #'agent-shell-deck-notify-echo
+  "Function called when a session starts needing attention.
+It receives the shell buffer and a short description.  It is not called
+for the session in the selected window of a focused frame.  Set to nil
+to disable notifications."
+  :type '(choice (const :tag "None" nil)
+                 (function-item agent-shell-deck-notify-echo)
+                 function))
+
+(defcustom agent-shell-deck-mode-line t
+  "Whether `agent-shell-deck-mode' shows an attention count.
+The indicator is added to `global-mode-string', which most mode lines
+display, and is empty while no session needs attention."
+  :type 'boolean)
+
+;;;; Faces
+
+(defface agent-shell-deck-permission
+  '((t :inherit error :weight bold))
+  "Face for sessions waiting on a permission decision.")
+
+(defface agent-shell-deck-input
+  '((t :inherit error :weight bold))
+  "Face for sessions waiting on an answer to an agent question.")
+
+(defface agent-shell-deck-failed
+  '((t :inherit error))
+  "Face for sessions whose last request failed.")
+
+(defface agent-shell-deck-exited
+  '((t :inherit error :slant italic))
+  "Face for sessions whose agent process has exited.")
+
+(defface agent-shell-deck-unread
+  '((t :inherit success :weight bold))
+  "Face for sessions with a completed turn not yet reviewed.")
+
+(defface agent-shell-deck-working
+  '((t :inherit warning))
+  "Face for sessions whose agent is processing.")
+
+(defface agent-shell-deck-starting
+  '((t :inherit shadow))
+  "Face for sessions still initializing.")
+
+(defface agent-shell-deck-ready
+  '((t :inherit default))
+  "Face for idle sessions.")
+
+(defface agent-shell-deck-mode-line
+  '((t :inherit (warning bold)))
+  "Face for the mode-line attention count.")
+
+;;;; Session model
+
+(defconst agent-shell-deck-states
+  '((permission "permission" agent-shell-deck-permission)
+    (input      "question"   agent-shell-deck-input)
+    (failed     "failed"     agent-shell-deck-failed)
+    (exited     "exited"     agent-shell-deck-exited)
+    (unread     "review"     agent-shell-deck-unread)
+    (working    "working"    agent-shell-deck-working)
+    (starting   "starting"   agent-shell-deck-starting)
+    (ready      "ready"      agent-shell-deck-ready))
+  "Session states in priority order, with display label and face.")
+
+(cl-defstruct (agent-shell-deck-location
+               (:constructor agent-shell-deck-location--create)
+               (:copier nil))
+  "Where a session runs: its project and, if any, Git worktree."
+  (root nil :documentation "Project or repository root, or nil.")
+  (name nil :documentation "Display name of the project, or nil.")
+  (gitdir nil :documentation "Git directory of the worktree, or nil.")
+  (worktree nil :documentation "Root of the linked worktree, or nil.
+Nil for the main worktree and outside Git."))
+
+(cl-defstruct (agent-shell-deck-session
+               (:constructor agent-shell-deck-session--create)
+               (:copier nil))
+  "Snapshot of one agent shell, built by `agent-shell-deck-sessions'."
+  (buffer nil :documentation "The shell buffer.")
+  (name nil :documentation "Buffer name.")
+  (title nil :documentation "Session title, or nil.")
+  (directory nil :documentation "Working directory.")
+  (location nil :documentation "An `agent-shell-deck-location'.")
+  (branch nil :documentation "Checked-out branch or short commit, or nil.")
+  (agent nil :documentation "Agent display name, or nil.")
+  (model nil :documentation "Model name, or nil.")
+  (status nil :documentation "Live status, see `agent-shell-deck--status'.")
+  (mark nil :documentation "Attention mark: nil, `unread' or `failed'.")
+  (detail nil :documentation "Text explaining the mark, or nil.")
+  (changed nil :documentation "Time the session entered its state."))
+
+(defun agent-shell-deck-session-state (session)
+  "Return the displayed state of SESSION, a key of `agent-shell-deck-states'.
+Live conditions that need action or show progress take precedence over
+the attention mark; the mark takes precedence over `starting' and
+`ready'."
+  (let ((status (agent-shell-deck-session-status session)))
+    (cond ((memq status '(permission input exited working)) status)
+          ((agent-shell-deck-session-mark session))
+          (t status))))
+
+(defun agent-shell-deck-session-attention-p (session)
+  "Return non-nil if SESSION needs the user."
+  (let ((state (agent-shell-deck-session-state session)))
+    (or (memq state '(permission input failed unread))
+        (and (eq state 'exited) (agent-shell-deck-session-mark session)))))
+
+(defun agent-shell-deck-state-priority (state)
+  "Return the sort rank of STATE; lower is more urgent."
+  (or (seq-position (mapcar #'car agent-shell-deck-states) state)
+      (length agent-shell-deck-states)))
+
+(defun agent-shell-deck-state-label (state)
+  "Return STATE's label, propertized with its face."
+  (pcase-let ((`(,label ,face) (alist-get state agent-shell-deck-states)))
+    (propertize (or label (format "%s" state)) 'face face)))
+
+(defun agent-shell-deck-session-before-p (a b)
+  "Return non-nil if session A sorts before session B.
+Sessions needing attention come first, then by state priority; within a
+state, the one that changed earliest comes first."
+  (let ((ra (if (agent-shell-deck-session-attention-p a) 0 1))
+        (rb (if (agent-shell-deck-session-attention-p b) 0 1)))
+    (if (/= ra rb)
+        (< ra rb)
+      (let ((pa (agent-shell-deck-state-priority (agent-shell-deck-session-state a)))
+            (pb (agent-shell-deck-state-priority (agent-shell-deck-session-state b))))
+        (if (/= pa pb)
+            (< pa pb)
+          (time-less-p (or (agent-shell-deck-session-changed a) 0)
+                       (or (agent-shell-deck-session-changed b) 0)))))))
+
+(defun agent-shell-deck-sort-sessions (sessions)
+  "Return SESSIONS sorted with `agent-shell-deck-session-before-p'."
+  (sort (copy-sequence sessions) #'agent-shell-deck-session-before-p))
+
+;;;; Location: project, repository and worktree
+
+(defvar agent-shell-deck--location-cache (make-hash-table :test #'equal)
+  "Map from directory to its `agent-shell-deck-location'.
+Locations are static per directory; clear with
+`agent-shell-deck-clear-cache'.")
+
+(defun agent-shell-deck-clear-cache ()
+  "Forget cached project and repository locations."
+  (clrhash agent-shell-deck--location-cache))
+
+(defun agent-shell-deck--read-file (file)
+  "Return the trimmed contents of FILE, or nil if it cannot be read."
+  (ignore-errors
+    (with-temp-buffer
+      (insert-file-contents file)
+      (string-trim (buffer-string)))))
+
+(defun agent-shell-deck--dir-name (directory)
+  "Return the last component of DIRECTORY."
+  (file-name-nondirectory (directory-file-name directory)))
+
+(defun agent-shell-deck--git-location (directory)
+  "Return the Git location of DIRECTORY, or nil outside Git.
+Reads the .git entries directly instead of running git, so building a
+dashboard never starts processes."
+  (when-let* ((top (locate-dominating-file directory ".git")))
+    (let ((top (file-name-as-directory (expand-file-name top)))
+          (dotgit (expand-file-name ".git" top)))
+      (if (file-directory-p dotgit)
+          (agent-shell-deck-location--create
+           :root top :name (agent-shell-deck--dir-name top) :gitdir dotgit)
+        ;; A .git file: linked worktree or submodule.
+        (when-let* ((contents (agent-shell-deck--read-file dotgit))
+                    ((string-prefix-p "gitdir:" contents))
+                    (gitdir (expand-file-name
+                             (string-trim (substring contents 7)) top)))
+          (if-let* ((common (agent-shell-deck--read-file
+                             (expand-file-name "commondir" gitdir))))
+              (let* ((common (directory-file-name (expand-file-name common gitdir)))
+                     (root (file-name-as-directory
+                            (if (equal (file-name-nondirectory common) ".git")
+                                (file-name-directory common)
+                              common))))
+                (agent-shell-deck-location--create
+                 :root root :name (agent-shell-deck--dir-name root)
+                 :gitdir gitdir :worktree top))
+            (agent-shell-deck-location--create
+             :root top :name (agent-shell-deck--dir-name top) :gitdir gitdir)))))))
+
+(defun agent-shell-deck--compute-location (directory)
+  "Return the location of DIRECTORY, uncached."
+  (or (unless (file-remote-p directory)
+        (or (agent-shell-deck--git-location directory)
+            (when-let* ((project (project-current nil directory)))
+              (agent-shell-deck-location--create
+               :root (file-name-as-directory (expand-file-name (project-root project)))
+               :name (project-name project)))))
+      (agent-shell-deck-location--create)))
+
+(defun agent-shell-deck-location (directory)
+  "Return the `agent-shell-deck-location' of DIRECTORY.
+Remote directories are not inspected: probing them would block."
+  (let ((directory (file-name-as-directory (expand-file-name directory))))
+    (or (gethash directory agent-shell-deck--location-cache)
+        (puthash directory (agent-shell-deck--compute-location directory)
+                 agent-shell-deck--location-cache))))
+
+(defun agent-shell-deck--git-branch (gitdir)
+  "Return the branch checked out in GITDIR, a short commit, or nil."
+  (when-let* ((head (agent-shell-deck--read-file (expand-file-name "HEAD" gitdir))))
+    (if (string-prefix-p "ref: refs/heads/" head)
+        (substring head 16)
+      (substring head 0 (min 7 (length head))))))
+
+;;;; Tracking state kept in shell buffers
+
+(defvar-local agent-shell-deck--token nil
+  "Event subscription token of this shell, or nil if untracked.")
+
+(defvar-local agent-shell-deck--mark nil
+  "Attention mark of this shell: nil, `unread' or `failed'.")
+
+(defvar-local agent-shell-deck--detail nil
+  "Text explaining `agent-shell-deck--mark', or nil.")
+
+(defvar-local agent-shell-deck--changed nil
+  "Time this shell entered its current state.
+Updated by state-changing events only: input, turn end, requests and
+their answers, errors and exit.")
+
+(defvar-local agent-shell-deck--pending nil
+  "Pending agent requests of this shell, as (REQUEST-ID . KIND).
+KIND is `permission' or `input'.")
+
+(defvar-local agent-shell-deck--exited nil
+  "Non-nil once this shell's agent process has exited.")
+
+(defconst agent-shell-deck--tracking-variables
+  '(agent-shell-deck--token agent-shell-deck--mark agent-shell-deck--detail
+    agent-shell-deck--changed agent-shell-deck--pending
+    agent-shell-deck--exited)
+  "Buffer-local variables holding a shell's tracking state.")
+
+(defun agent-shell-deck--status (buffer)
+  "Return the live status of shell BUFFER.
+One of `exited', `starting', `working', `permission', `input' or
+`ready'.  A blocked shell is `input' only if every request it is known
+to wait on is an agent question; otherwise `permission'."
+  (let ((process (agent-shell-deck-compat-process buffer)))
+    (cond
+     ((or (buffer-local-value 'agent-shell-deck--exited buffer)
+          (and process (not (process-live-p process))))
+      'exited)
+     ((not (agent-shell-deck-compat-initialized-p buffer)) 'starting)
+     (t
+      (pcase (agent-shell-deck-compat-status buffer)
+        ('busy 'working)
+        ('blocked
+         (let ((pending (buffer-local-value 'agent-shell-deck--pending buffer)))
+           (if (and pending (seq-every-p (lambda (p) (eq (cdr p) 'input)) pending))
+               'input
+             'permission)))
+        (_ 'ready))))))
+
+(defun agent-shell-deck-session (buffer)
+  "Return a fresh `agent-shell-deck-session' snapshot of shell BUFFER."
+  (let* ((directory (buffer-local-value 'default-directory buffer))
+         (location (agent-shell-deck-location directory)))
+    (agent-shell-deck-session--create
+     :buffer buffer
+     :name (buffer-name buffer)
+     :title (agent-shell-deck-compat-title buffer)
+     :directory directory
+     :location location
+     :branch (when-let* ((gitdir (agent-shell-deck-location-gitdir location)))
+               (agent-shell-deck--git-branch gitdir))
+     :agent (agent-shell-deck-compat-agent-name buffer)
+     :model (agent-shell-deck-compat-model buffer)
+     :status (agent-shell-deck--status buffer)
+     :mark (buffer-local-value 'agent-shell-deck--mark buffer)
+     :detail (buffer-local-value 'agent-shell-deck--detail buffer)
+     :changed (buffer-local-value 'agent-shell-deck--changed buffer))))
+
+(defun agent-shell-deck-sessions ()
+  "Return snapshots of all live agent shells, most recently used first."
+  (mapcar #'agent-shell-deck-session (agent-shell-deck-compat-buffers)))
+
+;;;; Event handling
+
+(defun agent-shell-deck--watched-p (buffer)
+  "Return non-nil if the user is looking at shell BUFFER.
+That is, BUFFER or its viewport is in the selected window and that
+window's frame has, or may have, input focus."
+  (let ((window (selected-window)))
+    (and (eq (agent-shell-deck-compat-shell-for-buffer (window-buffer window))
+             buffer)
+         (frame-focus-state (window-frame window)))))
+
+(defun agent-shell-deck--notify (buffer text)
+  "Report that BUFFER needs attention because of TEXT."
+  (when (and agent-shell-deck-notify-function
+             (not (agent-shell-deck--watched-p buffer)))
+    (funcall agent-shell-deck-notify-function buffer text)))
+
+(defun agent-shell-deck-notify-echo (buffer text)
+  "Show TEXT about shell BUFFER in the echo area."
+  (message "%s: %s" (buffer-name buffer) text))
+
+(defun agent-shell-deck--set-mark (buffer mark detail)
+  "Mark shell BUFFER with MARK and DETAIL, unless the user is watching it.
+A `failed' mark is set regardless, since an error is easy to miss even
+in a visible buffer.  When `agent-shell-deck-acknowledge-on-visit' is
+nil, watching does not count as reviewing, so every mark is set."
+  (with-current-buffer buffer
+    (when (or (eq mark 'failed)
+              (not agent-shell-deck-acknowledge-on-visit)
+              (not (agent-shell-deck--watched-p buffer)))
+      (setq agent-shell-deck--mark mark
+            agent-shell-deck--detail detail)
+      (agent-shell-deck--notify
+       buffer (if (eq mark 'failed)
+                  (concat "failed" (and detail (concat ": " detail)))
+                (concat "turn complete" (and detail (format " (%s)" detail))))))))
+
+(defun agent-shell-deck--handle-event (buffer type data)
+  "Update the tracking state of shell BUFFER for event TYPE with DATA."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (let ((request-id (map-elt data :request-id))
+            (state-change t))
+        (pcase type
+          ('input-submitted
+           (setq agent-shell-deck--mark nil
+                 agent-shell-deck--detail nil
+                 agent-shell-deck--pending nil))
+          ('turn-complete
+           (setq agent-shell-deck--pending nil)
+           (let ((reason (map-elt data :stop-reason)))
+             (unless (equal reason "cancelled")
+               (agent-shell-deck--set-mark
+                buffer 'unread (unless (equal reason "end_turn") reason)))))
+          ('permission-request
+           (push (cons request-id 'permission) agent-shell-deck--pending)
+           (agent-shell-deck--notify buffer "permission requested"))
+          ('elicitation-request
+           (push (cons request-id 'input) agent-shell-deck--pending)
+           (agent-shell-deck--notify buffer "agent asks a question"))
+          ((or 'permission-response 'elicitation-response)
+           (setq agent-shell-deck--pending
+                 (assoc-delete-all request-id agent-shell-deck--pending)))
+          ('error
+           (setq agent-shell-deck--pending nil)
+           (agent-shell-deck--set-mark buffer 'failed (map-elt data :message)))
+          ;; Title, model and lifecycle events change what is displayed
+          ;; but not how long the session has been in its state.
+          (_ (setq state-change nil)))
+        (when state-change
+          (setq agent-shell-deck--changed (current-time)))))
+    (agent-shell-deck-compat-watch-process buffer #'agent-shell-deck--on-exit)
+    (agent-shell-deck--schedule-update)))
+
+(defvar agent-shell-deck-mode)
+
+(defun agent-shell-deck--on-exit (buffer)
+  "Record that the agent process of shell BUFFER has exited."
+  (when (and agent-shell-deck-mode (buffer-live-p buffer))
+    (with-current-buffer buffer
+      (setq agent-shell-deck--exited t
+            agent-shell-deck--pending nil
+            agent-shell-deck--changed (current-time)
+            agent-shell-deck--mark 'failed
+            agent-shell-deck--detail "agent process exited"))
+    (agent-shell-deck--notify buffer "agent process exited")
+    (agent-shell-deck--schedule-update)))
+
+(defun agent-shell-deck--track (&optional buffer)
+  "Start tracking shell BUFFER, by default the current buffer."
+  (let ((buffer (or buffer (current-buffer))))
+    (with-current-buffer buffer
+      (unless agent-shell-deck--token
+        (condition-case err
+            (setq agent-shell-deck--token
+                  (agent-shell-deck-compat-subscribe
+                   buffer #'agent-shell-deck--handle-event))
+          (error
+           (display-warning
+            'agent-shell-deck
+            (format "Cannot track %s, its state will not update: %s"
+                    (buffer-name buffer) (error-message-string err)))))
+        (setq agent-shell-deck--changed (current-time))
+        (add-hook 'kill-buffer-hook #'agent-shell-deck--schedule-update nil t)))
+    (agent-shell-deck-compat-watch-process buffer #'agent-shell-deck--on-exit)
+    (agent-shell-deck--schedule-update)))
+
+(defun agent-shell-deck--untrack (buffer)
+  "Stop tracking shell BUFFER and drop its tracking state."
+  (with-current-buffer buffer
+    (when agent-shell-deck--token
+      (agent-shell-deck-compat-unsubscribe buffer agent-shell-deck--token))
+    (remove-hook 'kill-buffer-hook #'agent-shell-deck--schedule-update t)
+    (mapc #'kill-local-variable agent-shell-deck--tracking-variables)))
+
+;;;; Acknowledgement
+
+(defun agent-shell-deck--acknowledge (buffer)
+  "Clear the attention mark of shell BUFFER; return non-nil if it had one."
+  (with-current-buffer buffer
+    (when agent-shell-deck--mark
+      (setq agent-shell-deck--mark nil
+            agent-shell-deck--detail nil)
+      (agent-shell-deck--schedule-update)
+      t)))
+
+(defun agent-shell-deck--acknowledge-selected (&rest _)
+  "Acknowledge the shell shown in the selected window, if any.
+Runs from window change hooks and on focus changes, so it must be cheap."
+  (when (and agent-shell-deck-acknowledge-on-visit
+             (frame-focus-state))
+    (when-let* ((shell (agent-shell-deck-compat-shell-for-buffer
+                        (window-buffer (selected-window)))))
+      (agent-shell-deck--acknowledge shell))))
+
+;;;; Updates
+
+(defvar agent-shell-deck-update-functions nil
+  "Abnormal hook run after session state changes.
+Each function receives the list of current `agent-shell-deck-session'
+snapshots.  Runs from a timer, at most once per command loop, after a
+burst of agent events.")
+
+(defvar agent-shell-deck--update-timer nil
+  "Pending timer of `agent-shell-deck--run-update', or nil.")
+
+(defun agent-shell-deck--schedule-update (&rest _)
+  "Arrange to run `agent-shell-deck-update-functions' once, soon."
+  (unless agent-shell-deck--update-timer
+    (setq agent-shell-deck--update-timer
+          (run-at-time 0 nil #'agent-shell-deck--run-update))))
+
+(defun agent-shell-deck--run-update ()
+  "Run `agent-shell-deck-update-functions' with fresh session snapshots."
+  (setq agent-shell-deck--update-timer nil)
+  (let ((sessions (agent-shell-deck-sessions)))
+    (agent-shell-deck--update-mode-line sessions)
+    (run-hook-wrapped
+     'agent-shell-deck-update-functions
+     (lambda (function)
+       (condition-case err
+           (funcall function sessions)
+         (error
+          (display-warning
+           'agent-shell-deck
+           (format "Update function %S failed: %s"
+                   function (error-message-string err)))))
+       nil))))
+
+(defun agent-shell-deck-refresh ()
+  "Recompute all session state and update every view.
+Also forgets cached project locations, so moved or deleted directories
+are picked up."
+  (interactive)
+  (agent-shell-deck--ensure-mode)
+  (agent-shell-deck-clear-cache)
+  (agent-shell-deck--schedule-update))
+
+;;;; Mode-line indicator
+
+(defvar agent-shell-deck--mode-line-string nil
+  "Attention indicator shown by `agent-shell-deck-mode-line-format'.")
+
+(defvar agent-shell-deck-mode-line-format
+  '(:eval agent-shell-deck--mode-line-string)
+  "Mode-line construct showing how many sessions need attention.
+`agent-shell-deck-mode' adds it to `global-mode-string' when
+`agent-shell-deck-mode-line' is non-nil; it can also be placed in a
+custom mode line directly.")
+(put 'agent-shell-deck-mode-line-format 'risky-local-variable t)
+
+(defvar-keymap agent-shell-deck--mode-line-map
+  :doc "Keymap for the mode-line attention indicator."
+  "<mode-line> <mouse-1>" #'agent-shell-deck-next
+  "<mode-line> <mouse-3>" #'agent-shell-deck)
+
+(defun agent-shell-deck--update-mode-line (sessions)
+  "Update the mode-line indicator from SESSIONS."
+  (let ((waiting (seq-filter #'agent-shell-deck-session-attention-p sessions)))
+    (setq agent-shell-deck--mode-line-string
+          (when waiting
+            (propertize
+             (format " Deck:%d" (length waiting))
+             'face 'agent-shell-deck-mode-line
+             'mouse-face 'mode-line-highlight
+             'local-map agent-shell-deck--mode-line-map
+             'help-echo
+             (concat "Sessions needing attention:\n"
+                     (mapconcat
+                      (lambda (s)
+                        (format "  %s  %s" (agent-shell-deck-session-name s)
+                                (substring-no-properties
+                                 (agent-shell-deck-state-label
+                                  (agent-shell-deck-session-state s)))))
+                      (agent-shell-deck-sort-sessions waiting) "\n")
+                     "\nmouse-1: next session, mouse-3: dashboard"))))
+    (force-mode-line-update t)))
+
+;;;; Global mode
+
+(defvar agent-shell-deck-display-action-functions nil
+  "Abnormal hook choosing how agent-shell-deck displays a session.
+Each function is called with no arguments and returns a `display-buffer'
+action or nil.  The first non-nil action is used; if none,
+agent-shell's own `agent-shell-display-action' applies.")
+
+(defun agent-shell-deck--display-action ()
+  "Return the `display-buffer' action for showing a session, or nil."
+  (run-hook-with-args-until-success 'agent-shell-deck-display-action-functions))
+
+;;;###autoload
+(define-minor-mode agent-shell-deck-mode
+  "Track agent-shell sessions for agent-shell-deck.
+Subscribes to the events of every agent shell, records which sessions
+need attention, and keeps the dashboard and mode-line indicator
+current.  The dashboard enables this mode when opened."
+  :global t
+  :group 'agent-shell-deck
+  (if agent-shell-deck-mode
+      (progn
+        (agent-shell-deck-compat-add-shell-hook #'agent-shell-deck--track)
+        (mapc #'agent-shell-deck--track (agent-shell-deck-compat-buffers))
+        (add-hook 'window-buffer-change-functions
+                  #'agent-shell-deck--acknowledge-selected)
+        (add-hook 'window-selection-change-functions
+                  #'agent-shell-deck--acknowledge-selected)
+        (add-function :after after-focus-change-function
+                      #'agent-shell-deck--acknowledge-selected)
+        (when (and agent-shell-deck-mode-line
+                   (not (memq 'agent-shell-deck-mode-line-format
+                              (ensure-list global-mode-string))))
+          (setq global-mode-string
+                (append (ensure-list global-mode-string)
+                        '(agent-shell-deck-mode-line-format)))))
+    (agent-shell-deck-compat-remove-shell-hook #'agent-shell-deck--track)
+    (mapc #'agent-shell-deck--untrack (agent-shell-deck-compat-buffers))
+    (remove-hook 'window-buffer-change-functions
+                 #'agent-shell-deck--acknowledge-selected)
+    (remove-hook 'window-selection-change-functions
+                 #'agent-shell-deck--acknowledge-selected)
+    (remove-function after-focus-change-function
+                     #'agent-shell-deck--acknowledge-selected)
+    (when (consp global-mode-string)
+      (setq global-mode-string
+            (delq 'agent-shell-deck-mode-line-format global-mode-string)))
+    (when agent-shell-deck--update-timer
+      (cancel-timer agent-shell-deck--update-timer)
+      (setq agent-shell-deck--update-timer nil))
+    (setq agent-shell-deck--mode-line-string nil)
+    (force-mode-line-update t)))
+
+(defun agent-shell-deck--ensure-mode ()
+  "Enable `agent-shell-deck-mode' if it is off."
+  (unless agent-shell-deck-mode
+    (agent-shell-deck-mode 1)))
+
+;;;; Choosing a session
+
+(defvar-local agent-shell-deck-session-at-point-function nil
+  "Function returning the shell buffer at point, or nil.
+Set by buffers that list sessions, such as the dashboard.")
+
+(defun agent-shell-deck--session-at-point ()
+  "Return the shell buffer at point in a session list, or nil."
+  (when agent-shell-deck-session-at-point-function
+    (let ((buffer (funcall agent-shell-deck-session-at-point-function)))
+      (and (agent-shell-deck-compat-shell-p buffer) buffer))))
+
+(defun agent-shell-deck--annotate (sessions)
+  "Return a completion annotation function for SESSIONS."
+  (lambda (name)
+    (when-let* ((session (seq-find (lambda (s) (equal (agent-shell-deck-session-name s) name))
+                                   sessions)))
+      (concat "  "
+              (agent-shell-deck-state-label (agent-shell-deck-session-state session))
+              "  "
+              (or (agent-shell-deck-location-name (agent-shell-deck-session-location session))
+                  (abbreviate-file-name (agent-shell-deck-session-directory session)))
+              (when-let* ((title (agent-shell-deck-session-title session)))
+                (concat "  " (propertize title 'face 'completions-annotations)))))))
+
+(defun agent-shell-deck-read-session (prompt &optional predicate)
+  "Read a session with PROMPT and return its shell buffer.
+Only sessions satisfying PREDICATE, a function of an
+`agent-shell-deck-session', are offered.  Sessions are ordered by
+urgency."
+  (let* ((sessions (agent-shell-deck-sort-sessions
+                    (seq-filter (or predicate #'always) (agent-shell-deck-sessions))))
+         (names (mapcar #'agent-shell-deck-session-name sessions)))
+    (unless sessions
+      (user-error "No matching agent-shell sessions"))
+    (let ((name (completing-read
+                 prompt
+                 (lambda (string pred action)
+                   (if (eq action 'metadata)
+                       `(metadata (category . buffer)
+                                  (display-sort-function . identity)
+                                  (annotation-function . ,(agent-shell-deck--annotate sessions)))
+                     (complete-with-action action names string pred)))
+                 nil t nil nil (car names))))
+      (or (get-buffer name)
+          (user-error "No agent-shell session named %S" name)))))
+
+(defun agent-shell-deck--session-dwim (prompt)
+  "Return the session to act on: at point, the current shell, or read one.
+PROMPT is used when reading.  In a session list, only the session at
+point is used."
+  (cond (agent-shell-deck-session-at-point-function
+         (or (agent-shell-deck--session-at-point)
+             (user-error "No session on this line")))
+        ((agent-shell-deck-compat-shell-for-buffer (current-buffer)))
+        (t (agent-shell-deck-read-session prompt))))
+
+(defun agent-shell-deck--default-directory ()
+  "Return a default directory for starting a session.
+The project of the session at point, else the current project root, else
+`default-directory'."
+  (or (when-let* ((buffer (agent-shell-deck--session-at-point)))
+        (let ((session (agent-shell-deck-session buffer)))
+          (or (agent-shell-deck-location-worktree
+               (agent-shell-deck-session-location session))
+              (agent-shell-deck-location-root
+               (agent-shell-deck-session-location session))
+              (agent-shell-deck-session-directory session))))
+      (when-let* ((project (project-current)))
+        (project-root project))
+      default-directory))
+
+;;;; Commands
+
+(defun agent-shell-deck--show (buffer)
+  "Display shell BUFFER as configured and select its window."
+  (agent-shell-deck-compat-display buffer (agent-shell-deck--display-action)))
+
+;;;###autoload
+(defun agent-shell-deck-visit (buffer)
+  "Display the agent session in BUFFER and select it.
+Interactively, use the session at point in a session list, or read one."
+  (interactive (list (if agent-shell-deck-session-at-point-function
+                         (agent-shell-deck--session-dwim "Visit session: ")
+                       (agent-shell-deck-read-session "Visit session: "))))
+  (agent-shell-deck--show buffer))
+
+(defun agent-shell-deck--start (directory config resume)
+  "Start an agent with CONFIG in DIRECTORY; RESUME as in compat start.
+Return the new shell buffer."
+  (agent-shell-deck--ensure-mode)
+  (let ((display-buffer-overriding-action
+         (or (agent-shell-deck--display-action) display-buffer-overriding-action)))
+    (agent-shell-deck-compat-start :directory directory :config config
+                                   :resume resume)))
+
+;;;###autoload
+(defun agent-shell-deck-new (directory config)
+  "Start a new agent session with CONFIG in DIRECTORY.
+Interactively, read the directory (defaulting to the project of the
+session at point or of the current buffer) and the agent."
+  (interactive
+   (list (read-directory-name "Start agent in: " (agent-shell-deck--default-directory)
+                              nil t)
+         (agent-shell-deck-compat-select-config "Agent: ")))
+  (agent-shell-deck--start directory config nil))
+
+;;;###autoload
+(defun agent-shell-deck-resume (directory config)
+  "Start an agent with CONFIG in DIRECTORY, offering earlier sessions.
+The agent lists its saved sessions for DIRECTORY and asks which one to
+resume, if it supports that; otherwise a new session starts."
+  (interactive
+   (list (read-directory-name "Resume agent session in: "
+                              (agent-shell-deck--default-directory) nil t)
+         (agent-shell-deck-compat-select-config "Agent: ")))
+  (agent-shell-deck--start directory config t))
+
+(defun agent-shell-deck-reload (buffer &optional fresh)
+  "Restart the agent of session BUFFER, continuing its conversation.
+With FRESH (interactively, a prefix argument), start a new conversation
+with the same agent and directory instead.  Use this on a session whose
+agent exited or failed."
+  (interactive (list (agent-shell-deck--session-dwim "Restart session: ")
+                     current-prefix-arg))
+  (let ((session-id (unless fresh (agent-shell-deck-compat-session-id buffer))))
+    (when (and (null session-id)
+               (not (y-or-n-p (format "Discard the conversation in %s and start a new one? "
+                                      (buffer-name buffer)))))
+      (user-error "Cancelled"))
+    (let ((display-buffer-overriding-action
+           (or (agent-shell-deck--display-action) display-buffer-overriding-action)))
+      (agent-shell-deck-compat-restart buffer session-id))))
+
+(defun agent-shell-deck-rename (buffer name)
+  "Rename session BUFFER to NAME."
+  (interactive
+   (let ((buffer (agent-shell-deck--session-dwim "Rename session: ")))
+     (list buffer (read-string "New name: " (buffer-name buffer)))))
+  (let ((name (string-trim name)))
+    (when (string-empty-p name)
+      (user-error "Session name must not be empty"))
+    (agent-shell-deck-compat-rename buffer name)
+    (agent-shell-deck--schedule-update)))
+
+(defun agent-shell-deck-interrupt (buffer)
+  "Interrupt the agent of session BUFFER.
+Pending permission requests and questions are cancelled.  Whether to
+confirm is up to `agent-shell-confirm-interrupt'."
+  (interactive (list (agent-shell-deck--session-dwim "Interrupt session: ")))
+  (unless (memq (agent-shell-deck--status buffer) '(working permission input))
+    (user-error "Agent in %s is not working" (buffer-name buffer)))
+  (agent-shell-deck-compat-interrupt buffer))
+
+(defun agent-shell-deck-kill (buffer)
+  "Kill session BUFFER after confirmation, shutting down its agent.
+The transcript stays on disk; agents that support it can resume the
+conversation with `agent-shell-deck-resume'."
+  (interactive (list (agent-shell-deck--session-dwim "Kill session: ")))
+  (when (y-or-n-p (format "Kill agent session %s%s? "
+                          (buffer-name buffer)
+                          (if (memq (agent-shell-deck--status buffer)
+                                    '(working permission input))
+                              " (agent is working)"
+                            "")))
+    (kill-buffer buffer)))
+
+(defun agent-shell-deck-acknowledge (buffer)
+  "Mark session BUFFER as reviewed, clearing its unread or failed mark.
+Sessions waiting on a permission decision or a question cannot be
+acknowledged; answer or interrupt them instead."
+  (interactive (list (agent-shell-deck--session-dwim "Acknowledge session: ")))
+  (agent-shell-deck--ensure-mode)
+  (unless (agent-shell-deck--acknowledge buffer)
+    (message "%s has nothing to acknowledge" (buffer-name buffer))))
+
+(defun agent-shell-deck-acknowledge-all ()
+  "Clear the unread and failed marks of every session."
+  (interactive)
+  (let ((count (seq-count #'agent-shell-deck--acknowledge
+                          (agent-shell-deck-compat-buffers))))
+    (message "Acknowledged %d session%s" count (if (= count 1) "" "s"))))
+
+;;;###autoload
+(defun agent-shell-deck-next ()
+  "Visit the next session that needs attention.
+Sessions are visited in order of urgency, then waiting time; repeating
+the command cycles through them."
+  (interactive)
+  (agent-shell-deck--ensure-mode)
+  (let* ((waiting (agent-shell-deck-sort-sessions
+                   (seq-filter #'agent-shell-deck-session-attention-p
+                               (agent-shell-deck-sessions))))
+         (buffers (mapcar #'agent-shell-deck-session-buffer waiting))
+         (current (agent-shell-deck-compat-shell-for-buffer (window-buffer)))
+         (next (or (cadr (memq current buffers)) (car buffers))))
+    (if next
+        (agent-shell-deck--show next)
+      (message "No agent session needs attention"))))
+
+(declare-function agent-shell-deck "agent-shell-deck-dashboard")
+
+;;;###autoload (autoload 'agent-shell-deck-command-map "agent-shell-deck" nil t 'keymap)
+(defvar-keymap agent-shell-deck-command-map
+  :doc "Prefix keymap for agent-shell-deck commands.
+Bind it to a key of your choice, for example:
+
+  (keymap-global-set \"C-c d\" \\='agent-shell-deck-command-map)"
+  :prefix 'agent-shell-deck-command-map
+  "d" #'agent-shell-deck
+  "n" #'agent-shell-deck-new
+  "r" #'agent-shell-deck-resume
+  "j" #'agent-shell-deck-next
+  "v" #'agent-shell-deck-visit)
+
+(provide 'agent-shell-deck)
+;;; agent-shell-deck.el ends here

@@ -1,0 +1,152 @@
+# agent-shell-deck: architecture
+
+This document records the integration assessment made before
+implementation and the resulting design.  Keep the compatibility tables
+current when upstream changes.
+
+## 1. Upstream integration surface
+
+Inspected: `agent-shell` 0.77.4 (MELPA 20260919) and 0.96.1 (upstream
+HEAD, 2026-11-13), `acp.el` 0.15.2 and 0.18.2, `shell-maker` 0.97.3 and
+0.98.2.  The package targets 0.96.1 only (decision 3 in `plan.md`).
+
+### Public, documented API used
+
+| API | Purpose | Notes |
+|-----|---------|-------|
+| `agent-shell-buffers` | enumerate live shells | stable since early versions |
+| `agent-shell-status :shell-buffer` | `busy` / `blocked` / `ready` | `blocked` covers permission and elicitation |
+| `agent-shell-initialized-p :shell-buffer` | `starting` vs. established | documented as "stable public API" |
+| `agent-shell-session-id :shell-buffer` | session to resume on reload | documented as "stable public API" |
+| `agent-shell-subscribe-to` / `agent-shell-unsubscribe` | event stream | the documented extension mechanism |
+| `agent-shell-mode-hook` | attach to new shells | upstream docstring: "call `agent-shell-subscribe-to' from here" |
+| `agent-shell-get-config` | agent identifier / display name | |
+| `agent-shell-get-model-name` | model name | takes the private state alist as argument (see below) |
+| `agent-shell-interrupt` | interrupt | honors `agent-shell-confirm-interrupt` |
+| `agent-shell-restart :session-id` | restart / reload a session | public, autoloaded |
+| `agent-shell-start :config` | start a shell programmatically | |
+| `agent-shell-select-config` | agent picker | |
+| `agent-shell-cwd-function` | choose the new shell's directory | defcustom, bound dynamically |
+| `agent-shell-session-strategy` | `prompt` lists resumable sessions | defcustom, bound dynamically |
+| `shell-maker-set-buffer-name` | rename, keeping shell-maker's override | |
+
+Events consumed (all documented in `agent-shell-subscribe-to`):
+`init-finished`, `prompt-ready`, `session-selected`, `input-submitted`,
+`turn-complete` (`:stop-reason`), `permission-request`,
+`permission-response`, `elicitation-request` / `elicitation-response`,
+`error`, `session-title-changed` (`:title`),
+`config-option-update`, `clean-up`.  `agent-message-chunk` and
+`tool-call-update` are ignored: they fire per streamed chunk and do not
+change supervision state.
+
+### Private access (all in `agent-shell-deck-compat.el`)
+
+| Access | Why unavoidable | Failure mode |
+|--------|-----------------|--------------|
+| `agent-shell--state` (buffer-local) | required argument of the public `agent-shell-get-model-name` | model column shows nothing |
+| `(:session :title)` in that state | no public title accessor; the `session-title-changed` event only reports changes after we subscribe | title column is empty |
+| `(:client :process)` in that state | no event reports the agent process exiting while idle | an exited agent is shown as ready |
+| `agent-shell-viewport--shell-buffer` | the public `agent-shell-shell-buffer` falls back to some shell of the current project (calling `agent-shell-cwd-function`) when a viewport has no shell; this runs from window-change hooks | visiting a viewport does not acknowledge its shell |
+
+The process watcher wraps the agent process's own sentinel with
+`add-function` on that process object.  No upstream function is advised
+or redefined.
+
+Each private access is wrapped in `ignore-errors` or `fboundp` and
+covered by a test that runs against the real `agent-shell`, so
+a structural change upstream degrades one column instead of breaking the
+dashboard, and the test suite reports it.
+
+### Deliberately not used
+
+- `agent-shell--start`, `agent-shell--display-buffer`,
+  `agent-shell--permission-pending-p`, `agent-shell--append-transcript`
+  (used by other extensions).  `agent-shell-status` plus our own
+  event-derived bookkeeping covers the same needs.
+- `agent-shell-last-activity-time`: counts every notification, so it
+  cannot say how long a session has waited.  The time a session entered
+  its state is tracked from state-changing events instead.
+- Advice on `switch-to-buffer` or global `display-buffer-alist` edits
+  (agent-shell-workspace does both).  The workspace uses ordinary
+  window parameters and `display-buffer` actions passed per call.
+
+## 2. Assessment of existing extensions
+
+| Package | Useful idea | Problem we avoid |
+|---------|-------------|------------------|
+| agent-shell-dashboard | "needs you" triage section | advises private `agent-shell--append-transcript`; shells out to `claude -p` for summaries |
+| agent-shell-workspace | dedicated tab, sidebar, tiling | 2 s polling timer; global `switch-to-buffer` advice |
+| agent-shell-manager | tabulated list of shells | 2 s polling; 23 reads of private state |
+| agent-shell-hq | posframe/persp UI | extra dependencies (persp-mode, posframe) |
+| agent-shell-sidebar | per-project side panel | calls private `agent-shell--start` |
+| agent-shell-attention | event-driven pending tracking, jump to next | 1 s reconciliation timer; reads private state 29 times |
+
+## 3. State model
+
+Live status is derived on demand from upstream; only what upstream does
+not keep is tracked here, in buffer-local variables of the shell buffer
+(so it dies with the buffer).
+
+Derived **status** (`agent-shell-deck-session-status`):
+
+| Status | Source |
+|--------|--------|
+| `starting` | not `agent-shell-initialized-p` |
+| `working` | `agent-shell-status` = `busy` |
+| `permission` | `blocked`, unless every request known to be pending is an elicitation (also when the pending requests predate tracking) |
+| `input` | `blocked`, and every known pending request is an elicitation (ACP form question) |
+| `ready` | `agent-shell-status` = `ready` |
+| `exited` | agent process no longer live |
+
+Tracked **mark** (`agent-shell-deck-session-mark`): `nil`, `unread`
+(a turn completed with a stop reason other than `cancelled`), or `failed`
+(an `error` event, or the agent process exited).
+
+Displayed **state** combines both: `permission`, `input`, `exited` and
+`working`/`starting` win; otherwise `unread` or `failed` if marked;
+otherwise `ready`.  A session *needs attention* when its state is
+`permission`, `input`, `unread`, `failed`, or `exited` while still
+marked (an exit always sets the `failed` mark).
+
+**Acknowledgement**: a mark is cleared when (a) the shell or its
+viewport becomes the buffer of the selected window (controlled by
+`agent-shell-deck-acknowledge-on-visit`), (b) the user acknowledges it
+explicitly, or (c) new input is submitted.  With acknowledge-on-visit
+enabled, a completion that happens while the shell is in the selected
+window of a focused frame is not marked; errors are always marked.  `permission` and `input` cannot be acknowledged; they end when
+answered or interrupted.
+
+Not observable, and therefore not represented: an agent whose turn ended
+with a question in prose (it is `unread`, like any other completion);
+the reason an agent process exited.
+
+Known limitations:
+- `input` needs elicitation, which agent-shell 0.96.1 keeps behind the
+  internal flag `agent-shell-elicitation--experimental-feature-enabled`
+  (off by default).  Without it, agents ask in prose or via permission.
+- An agent that answers a cancellation with an error instead of the
+  `cancelled` stop reason is shown as `failed`.
+- The "Since" column is the time a session entered its state.  It is an
+  absolute time, so it never goes stale between redraws.
+
+## 4. Modules
+
+```
+agent-shell-deck-compat.el   all agent-shell calls and private access
+agent-shell-deck.el          session model, event tracking, attention,
+                             shared commands, mode-line indicator
+agent-shell-deck-dashboard.el  tabulated-list dashboard (also the sidebar)
+agent-shell-deck-workspace.el  tab-bar workspace, sidebar window, tiling
+agent-shell-deck-worktree.el   git worktree creation/removal + launch
+```
+
+Dependency direction: compat <- core <- {dashboard, worktree} <-
+workspace.  Only compat requires `agent-shell`.  Views register on
+`agent-shell-deck-update-functions`, which core runs from one coalesced
+zero-delay timer after relevant events, passing fresh session snapshots.
+
+## 5. Requirements
+
+Emacs 30.1 (for `tabulated-list-groups`), agent-shell 0.96.1.  No other
+dependencies; Magit is used when present (`magit-status-setup-buffer`),
+`vc-dir` otherwise.

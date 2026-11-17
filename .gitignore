@@ -1,0 +1,11 @@
+# Build artifacts
+*.elc
+*-autoloads.el
+/.dev/
+
+# Secrets (never commit)
+.env
+.env.*
+*.pem
+*.key
+secrets/

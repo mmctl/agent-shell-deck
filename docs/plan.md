@@ -88,7 +88,7 @@ above.
 | # | Decision |
 |---|----------|
 | 12 | Group strictly by project; no "Needs attention" group.  Projects sorted by name (stable); sessions by urgency within a project; headings show session and attention counts |
-| 13 | Row label leads with the session title; the default `<Agent> Agent @ <project>` buffer name is shortened to `<Agent><N>`, user-chosen names are kept |
+| 13 | Rows show the short session name, then the title, which takes the remaining width; the default `<Agent> Agent @ <project>` buffer name is shortened to `<Agent><N>`, user-chosen names are kept |
 | 14 | Prompts are read in the minibuffer; no compose buffer |
 | 15 | A target shell with unsent input at its prompt is skipped and reported, never merged |
 | 16 | A busy target gets the prompt through `agent-shell-busy-submit-default-function` (queue by default) |
@@ -127,4 +127,4 @@ above.
 - [x] Phase 6 (marks and group operations)
 - [x] Phase 7 (send prompts)
 - [x] Phase 8 (per-project workspaces)
-- [ ] Phase 9 (docs and review)
+- [x] Phase 9 (docs and review)

@@ -29,6 +29,10 @@ HEAD, 2026-11-13), `acp.el` 0.15.2 and 0.18.2, `shell-maker` 0.97.3 and
 | `agent-shell-cwd-function` | choose the new shell's directory | defcustom, bound dynamically |
 | `agent-shell-session-strategy` | `prompt` lists resumable sessions | defcustom, bound dynamically |
 | `shell-maker-set-buffer-name` | rename, keeping shell-maker's override | |
+| `agent-shell-insert :text :submit :no-focus :shell-buffer` | send a prompt to an idle shell without showing it | submits whatever is typed at the prompt along with the text (see private access below) |
+| `agent-shell-busy-submit-default-function` | send a prompt to a shell in a turn | defcustom since 0.77.3; queue (default) or steer; never touches the prompt |
+| `agent-shell-steering-supported-p` | report whether a busy prompt was steered or queued | |
+| `shell-maker-busy` | whether the shell is in a turn | |
 
 Events consumed (all documented in `agent-shell-subscribe-to`):
 `init-finished`, `prompt-ready`, `session-selected`, `input-submitted`,
@@ -48,6 +52,7 @@ change supervision state.
 | `(:client :process)` in that state | no event reports the agent process exiting while idle | an exited agent is shown as ready |
 | `agent-shell-viewport--shell-buffer` | the public `agent-shell-shell-buffer` falls back to some shell of the current project (calling `agent-shell-cwd-function`) when a viewport has no shell; this runs from window-change hooks | visiting a viewport does not acknowledge its shell |
 | `agent-shell--version` | MELPA's date-based versions satisfy any `Package-Requires` minimum, and no 0.96-only public API exists to probe | the load-time version warning is shown (or not) wrongly; nothing else depends on it |
+| `agent-shell--prompt-input` | `agent-shell-insert` submits typed-but-unsent input together with the inserted text (shown by an integration test), and no public accessor tells whether there is any | **fails closed**: nothing is sent to an idle shell, and the report says why |
 
 The process watcher wraps the agent process's own sentinel with
 `add-function` on that process object.  No upstream function is advised
@@ -56,7 +61,22 @@ or redefined.
 Each private access is wrapped in `ignore-errors` or `fboundp` and
 covered by a test that runs against the real `agent-shell`, so
 a structural change upstream degrades one column instead of breaking the
-dashboard, and the test suite reports it.
+dashboard, and the test suite reports it.  The unsent-input check is
+the exception: it fails closed, because failing open would merge the
+user's draft into a prompt.
+
+### Sending prompts
+
+`agent-shell-deck-compat-send` decides and submits without yielding,
+so nothing can be typed between the check and the submission:
+
+| Shell | Outcome |
+|-------|---------|
+| in a turn (`shell-maker-busy`, including permission and elicitation) | `agent-shell-busy-submit-default-function`; reported as queued, steered, or handed to a custom function; the prompt is untouched and restored by upstream when the queue drains |
+| no session yet | skipped: `agent-shell-insert` would hold the text until `prompt-ready` and then submit it after anything typed meanwhile, and a second deferred insert fails silently |
+| idle, unsent input at the prompt | skipped |
+| idle, unsent input cannot be checked | skipped (fails closed) |
+| idle, empty prompt | `agent-shell-insert :submit t :no-focus t` |
 
 ### Deliberately not used
 
@@ -137,8 +157,11 @@ Known limitations:
 agent-shell-deck-compat.el   all agent-shell calls and private access
 agent-shell-deck.el          session model, event tracking, attention,
                              shared commands, mode-line indicator
-agent-shell-deck-dashboard.el  tabulated-list dashboard (also the sidebar)
-agent-shell-deck-workspace.el  tab-bar workspace, sidebar window, tiling
+agent-shell-deck-dashboard.el  tabulated-list dashboard (also the sidebar):
+                             project groups, window-fitted layout,
+                             marks, folding
+agent-shell-deck-workspace.el  tab-bar workspaces (all sessions or one
+                             project), sidebar windows, tiling, routing
 agent-shell-deck-worktree.el   git worktree creation/removal + launch
 ```
 
@@ -149,27 +172,80 @@ zero-delay timer after relevant events, passing fresh session snapshots.
 
 ## 5. Workspace
 
-- One tab per frame, recognized by its explicit name
-  (`agent-shell-deck-workspace-tab-name`).  Renaming the tab detaches it.
-- The sidebar is `agent-shell-deck-workspace-sidebar-mode`, derived from
-  the dashboard mode with the compact layout, shown with
-  `display-buffer-in-side-window` and `no-delete-other-windows`, so
-  `delete-other-windows` and Magit's full-frame display keep it.
-- Main-area display is an action on
-  `agent-shell-deck-display-action-functions`, consulted only by deck
-  commands and only while the workspace tab is current.  It is built on
-  `display-buffer-use-some-window` (with a `some-window` function) and
-  `display-buffer-in-direction`; it skips windows dedicated to other
-  buffers and honors `inhibit-same-window`.  Sessions started through
-  the deck bind `display-buffer-overriding-action` to it; agent-shell
-  replays that binding for deferred displays, and the action declines
-  if the user has left the workspace meanwhile.
+- A workspace tab carries its scope in the tab parameter
+  `agent-shell-deck-scope`: `all` for the workspace listing every
+  session, or a project root.  tab-bar copies unknown tab parameters
+  across switches, renames and `tab-bar-undo-close-tab` (verified on
+  Emacs 31.1 only), so tabs can be renamed.  `tab-bar-duplicate-tab`
+  does not copy it.
+- One sidebar buffer per scope, `agent-shell-deck-workspace-sidebar-mode`
+  (the dashboard mode, always compact).  A project's sidebar sets
+  `agent-shell-deck-dashboard--root` to filter its sessions and
+  `default-directory` to the root, so new sessions default to the
+  project.  It is shown with `display-buffer-in-side-window` and
+  `no-delete-other-windows`, so `delete-other-windows` and Magit's
+  full-frame display keep it.  Only side windows count as the sidebar.
+- Display goes through `agent-shell-deck-display-action-functions`,
+  consulted only by deck commands, with the shell buffer when the
+  command shows one known session (visit, next, peek) and nil when the
+  buffer is not known yet (start, restart).
+  - A known session whose project has a workspace tab other than the
+    current one gets an action carrying that tab; the action function
+    switches to it.  `RET`, `o`, completion and `j` pass the buffer and
+    bind that action as `display-buffer-overriding-action`, so user
+    `display-buffer-alist` rules cannot keep the session in this tab.
+    Peeking (`C-o`, `SPC`) passes nil to stay in the current tab, which
+    keeps the list selected.  Displays without a known buffer never
+    switch tabs: agent-shell replays the binding of
+    `display-buffer-overriding-action` for deferred displays, and bulk
+    restarts display several shells in a row (each restart is wrapped
+    in `save-selected-window`, because agent-shell selects the new
+    shell).
+  - Otherwise, while a workspace tab is current, the main area is used.
+    The action is built on `display-buffer-use-some-window` (with a
+    `some-window` function) and `display-buffer-in-direction`; it skips
+    windows dedicated to other buffers and honors `inhibit-same-window`
+    (dropped after a tab switch, where it would refer to the old tab),
+    and declines if the user has left the workspace meanwhile.
+  - Outside workspaces, no action is returned and
+    `agent-shell-display-action` applies.
+- Other lists mark projects that have a workspace tab in the selected
+  frame (`agent-shell-deck-dashboard-heading-marker-function`); the
+  marker is refreshed when lists are printed.
 - No advice, no `display-buffer-alist` changes.  The only global hook
   is `tab-bar-tab-pre-close-functions`, added when a workspace is
-  created and removed with the last workspace tab, to kill the sidebar.
+  created and removed with the last workspace tab; it kills a scope's
+  sidebar with that scope's last tab.
 - Limitations: multiple frames and GUI focus behavior are not covered
-  by the batch tests.  Killing the sidebar buffer by hand leaves its side
-  window showing another buffer until the next workspace command.
+  by the batch tests.  Moving a workspace tab to another frame runs the
+  close hook first, so the sidebar is killed and comes back with the
+  next workspace command.  Undoing the close of a project tab after
+  reopening the project gives two tabs for one scope; the first is
+  used.  `tab-bar-close-other-tabs` runs every pre-close hook before
+  removing any tab, so the scope counts there are too high: a sidebar
+  may outlive its tabs and the hook stays installed (both harmless
+  until the next workspace command).  Killing a sidebar buffer by hand leaves its side window
+  showing another buffer until the next workspace command.
+
+## 5a. Dashboard layout and selection
+
+- Columns are computed at every print for the narrowest window showing
+  the list (`window-max-chars-per-line`), and recomputed from
+  buffer-local `window-size-change-functions` and
+  `window-buffer-change-functions`.  Width changes that resize no window
+  (line numbers, text scaling) take effect at the next print.
+- Each cell is cut to its column here, because `tabulated-list` leaves
+  the last column alone and which column is last depends on the width.
+- A sort key on a column the current layout leaves out is ignored for
+  that print, not cleared.
+- `tabulated-list-print` erases the buffer, so marks and folds are kept
+  in buffer-local lists (pruned of dead sessions and projects) and drawn
+  at each print: marks through `tabulated-list-printer`, folds by
+  printing a folded group's heading only.  Headings carry the text
+  property `agent-shell-deck-group` with `(ROOT)`.
+- Commands acting on several sessions take their targets from
+  `agent-shell-deck-targets-function`: marked sessions, else the
+  project of a heading line, else the session at point.
 
 ## 6. Worktrees
 
@@ -198,6 +274,7 @@ zero-delay timer after relevant events, passing fresh session snapshots.
 
 ## 7. Requirements
 
-Emacs 30.1 (for `tabulated-list-groups`), agent-shell 0.96.1.  No other
+Emacs 30.1 (for `tabulated-list-groups` and `sort` with keyword
+arguments), agent-shell 0.96.1.  No other
 dependencies; Magit is used when present (`magit-status-setup-buffer`),
 `vc-dir` otherwise.

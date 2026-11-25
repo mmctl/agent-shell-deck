@@ -104,11 +104,40 @@
         (should (= 1 (length (agent-shell-deck-workspace--main-windows))))
         ;; Peeking keeps the sidebar selected.
         (select-window (agent-shell-deck-workspace--sidebar-window))
-        (with-current-buffer (window-buffer)
-          (cl-letf (((symbol-function 'agent-shell-deck--session-at-point) (lambda () a)))
-            (agent-shell-deck-workspace-peek)))
+        (goto-char (point-min))
+        (while (not (eq (tabulated-list-get-id) a))
+          (forward-line 1))
+        (agent-shell-deck-workspace-peek)
         (should (equal (buffer-name) agent-shell-deck-workspace--sidebar-name))
         (should (equal (agent-shell-deck-test--main-buffers) (list a)))))))
+
+(ert-deftest agent-shell-deck-workspace-test-peek-project ()
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let ((fleet (agent-shell-deck-test--fleet dir)))
+        (agent-shell-deck-workspace)
+        (select-window (agent-shell-deck-workspace--sidebar-window))
+        (agent-shell-deck-test--goto "billing-service (")
+        (agent-shell-deck-workspace-peek)
+        ;; The project's sessions are tiled; the sidebar stays selected.
+        (should (equal (buffer-name) agent-shell-deck-workspace--sidebar-name))
+        (should (equal (agent-shell-deck-test--main-buffers)
+                       (list (nth 2 fleet) (nth 3 fleet))))))))
+
+(ert-deftest agent-shell-deck-workspace-test-tile-marked ()
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let ((fleet (agent-shell-deck-test--fleet dir)))
+        (agent-shell-deck-workspace)
+        (select-window (agent-shell-deck-workspace--sidebar-window))
+        (agent-shell-deck-test--goto "Claude<2>")
+        (agent-shell-deck-dashboard-mark)
+        (agent-shell-deck-test--goto "Codex")
+        (agent-shell-deck-dashboard-mark)
+        (call-interactively #'agent-shell-deck-workspace-tile)
+        (should (equal (agent-shell-deck-test--main-buffers)
+                       (list (nth 1 fleet) (nth 2 fleet))))
+        (should (eq (window-buffer) (nth 1 fleet)))))))
 
 (ert-deftest agent-shell-deck-workspace-test-no-override-elsewhere ()
   (agent-shell-deck-test--with-workspace

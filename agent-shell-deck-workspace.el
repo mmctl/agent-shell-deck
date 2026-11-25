@@ -254,10 +254,15 @@ last workspace tab, however that tab is closed."
     (agent-shell-deck-workspace-show-sidebar)))
 
 (defun agent-shell-deck-workspace-peek ()
-  "Show the session at point in the main area, keeping the sidebar selected."
+  "Show sessions in the main area, keeping the selected window selected.
+In a session list, show the marked sessions, else the project of a
+heading line, else the session at point; several sessions are tiled."
   (interactive)
-  (agent-shell-deck--display-other-window
-   (agent-shell-deck--session-dwim "Show session: ")))
+  (let ((buffers (agent-shell-deck--targets "Show session: ")))
+    (if (cdr buffers)
+        (save-selected-window
+          (agent-shell-deck-workspace-tile buffers))
+      (agent-shell-deck--display-other-window (car buffers)))))
 
 (defun agent-shell-deck-workspace--split-evenly (window count direction)
   "Split WINDOW into COUNT equal windows along DIRECTION.
@@ -303,21 +308,27 @@ DIRECTION is `right' or `below'.  Return the windows in order."
 
 (defun agent-shell-deck-workspace-tile (buffers)
   "Show BUFFERS side by side in the main area of the selected frame.
-Interactively, read the sessions to tile; with a numeric prefix argument
-N, tile the N most urgent sessions.  The main area is replaced; the
-sidebar, and other side windows with the `no-delete-other-windows'
-parameter, are kept."
+Interactively, with a numeric prefix argument N, tile the N most urgent
+sessions; in a session list, the marked sessions, else the project of a
+heading line, else the session at point; elsewhere, read them.
+
+The main area is replaced; the sidebar, and other side windows with the
+`no-delete-other-windows' parameter, are kept."
   (interactive
    (list (let ((sessions (agent-shell-deck-sort-sessions (agent-shell-deck-sessions))))
            (unless sessions
              (user-error "No agent-shell sessions"))
-           (if current-prefix-arg
-               (mapcar #'agent-shell-deck-session-buffer
-                       (seq-take sessions (prefix-numeric-value current-prefix-arg)))
+           (cond
+            (current-prefix-arg
+             (mapcar #'agent-shell-deck-session-buffer
+                     (seq-take sessions (prefix-numeric-value current-prefix-arg))))
+            (agent-shell-deck-targets-function
+             (agent-shell-deck--targets "Tile sessions: "))
+            (t
              (mapcar #'get-buffer
                      (completing-read-multiple
                       "Tile sessions: " (mapcar #'agent-shell-deck-session-name sessions)
-                      nil t))))))
+                      nil t)))))))
   (let ((buffers (seq-uniq (seq-filter #'buffer-live-p buffers))))
     (unless buffers
       (user-error "No sessions to tile"))

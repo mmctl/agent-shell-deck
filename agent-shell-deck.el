@@ -717,6 +717,33 @@ point is used."
         ((agent-shell-deck-compat-shell-for-buffer (current-buffer)))
         (t (agent-shell-deck-read-session prompt))))
 
+(defvar-local agent-shell-deck-targets-function nil
+  "Function returning the shell buffers a command for several sessions acts on.
+Set by buffers that list sessions, such as the dashboard.  It returns a
+list, empty if there is nothing to act on.")
+
+(defun agent-shell-deck--targets (prompt)
+  "Return the sessions to act on, as a list of shell buffers.
+In a session list, those its `agent-shell-deck-targets-function'
+returns; elsewhere the current shell, or one read with PROMPT."
+  (if agent-shell-deck-targets-function
+      (or (seq-filter #'agent-shell-deck-compat-shell-p
+                      (funcall agent-shell-deck-targets-function))
+          (user-error "No session on this line"))
+    (list (or (agent-shell-deck-compat-shell-for-buffer (current-buffer))
+              (agent-shell-deck-read-session prompt)))))
+
+(defun agent-shell-deck--busy-p (buffer)
+  "Return non-nil if the agent of shell BUFFER is in the middle of a turn."
+  (memq (agent-shell-deck--status buffer) '(working permission input)))
+
+(defun agent-shell-deck--describe (buffers)
+  "Return BUFFERS for a prompt: one name, or the count and the names."
+  (if (cdr buffers)
+      (format "%d agent sessions (%s)" (length buffers)
+              (mapconcat #'buffer-name buffers ", "))
+    (concat "agent session " (buffer-name (car buffers)))))
+
 (defun agent-shell-deck--default-directory ()
   "Return a default directory for starting a session.
 The project of the session at point, else the current project root, else
@@ -778,21 +805,59 @@ resume, if it supports that; otherwise a new session starts."
          (agent-shell-deck-compat-select-config "Agent: ")))
   (agent-shell-deck--start directory config t))
 
-(defun agent-shell-deck-reload (buffer &optional fresh)
-  "Restart the agent of session BUFFER, continuing its conversation.
-With FRESH (interactively, a prefix argument), start a new conversation
-with the same agent and directory instead.  Use this on a session whose
-agent exited or failed."
-  (interactive (list (agent-shell-deck--session-dwim "Restart session: ")
+(defun agent-shell-deck-reload (buffers &optional fresh)
+  "Restart the agents of sessions BUFFERS, continuing their conversations.
+With FRESH (interactively, a prefix argument), start new conversations
+with the same agents and directories instead.  Use this on sessions
+whose agent exited or failed.  Interactively, act on the sessions
+`agent-shell-deck--targets' chooses.
+
+A session without a conversation to continue, or every session with
+FRESH, loses its conversation; that is confirmed once, naming them.
+
+One session is restarted as agent-shell does it, asking if its agent
+is working.  Of several, working ones are skipped (interrupt them
+first), one refusal does not stop the others, the restarted shells are
+shown outside the selected window, and a summary names the sessions
+not restarted."
+  (interactive (list (agent-shell-deck--targets "Restart session: ")
                      current-prefix-arg))
-  (let ((session-id (unless fresh (agent-shell-deck-compat-session-id buffer))))
-    (when (and (null session-id)
-               (not (y-or-n-p (format "Discard the conversation in %s and start a new one? "
-                                      (buffer-name buffer)))))
+  (let* ((several (cdr buffers))
+         (skipped (when several
+                    (mapcar (lambda (b) (cons b "working"))
+                            (seq-filter #'agent-shell-deck--busy-p buffers))))
+         (ids (mapcar (lambda (buffer)
+                        (cons buffer (unless fresh (agent-shell-deck-compat-session-id buffer))))
+                      (seq-remove (lambda (b) (assq b skipped)) buffers)))
+         (discarded (mapcar #'car (seq-remove #'cdr ids))))
+    (when (and discarded
+               (not (y-or-n-p (format "Discard the conversation%s in %s and start anew? "
+                                      (if (cdr discarded) "s" "")
+                                      (mapconcat #'buffer-name discarded ", ")))))
       (user-error "Cancelled"))
-    (let ((display-buffer-overriding-action
-           (or (agent-shell-deck--display-action) display-buffer-overriding-action)))
-      (agent-shell-deck-compat-restart buffer session-id))))
+    (if (not several)
+        (let ((display-buffer-overriding-action
+               (or (agent-shell-deck--display-action) display-buffer-overriding-action)))
+          (agent-shell-deck-compat-restart (car buffers) (cdar ids)))
+      (let ((action (or (agent-shell-deck--display-action) '(nil)))
+            (restarted 0))
+        (save-selected-window
+          (let ((display-buffer-overriding-action
+                 (cons (car action) (cons '(inhibit-same-window . t) (cdr action)))))
+            (pcase-dolist (`(,buffer . ,id) ids)
+              (let ((name (buffer-name buffer)))
+                (condition-case err
+                    (progn (agent-shell-deck-compat-restart buffer id)
+                           (cl-incf restarted))
+                  (error (push (cons name (error-message-string err)) skipped)))))))
+        (message "Restarted %d of %d sessions%s" restarted (length buffers)
+                 (if skipped
+                     (concat "; not restarted: "
+                             (mapconcat (pcase-lambda (`(,b . ,why))
+                                          (format "%s: %s"
+                                                  (if (bufferp b) (buffer-name b) b) why))
+                                        (reverse skipped) ", "))
+                   ""))))))
 
 (defun agent-shell-deck-rename (buffer name)
   "Rename session BUFFER to NAME."
@@ -805,36 +870,51 @@ agent exited or failed."
     (agent-shell-deck-compat-rename buffer name)
     (agent-shell-deck--schedule-update)))
 
-(defun agent-shell-deck-interrupt (buffer)
-  "Interrupt the agent of session BUFFER.
-Pending permission requests and questions are cancelled.  Whether to
-confirm is up to `agent-shell-confirm-interrupt'."
-  (interactive (list (agent-shell-deck--session-dwim "Interrupt session: ")))
-  (unless (memq (agent-shell-deck--status buffer) '(working permission input))
-    (user-error "Agent in %s is not working" (buffer-name buffer)))
-  (agent-shell-deck-compat-interrupt buffer))
+(defun agent-shell-deck-interrupt (buffers)
+  "Interrupt the agents of sessions BUFFERS that are working.
+Pending permission requests and questions are cancelled.  For one
+agent, whether to confirm is up to `agent-shell-confirm-interrupt';
+for several, they are confirmed together.  Interactively, act on the
+sessions `agent-shell-deck--targets' chooses."
+  (interactive (list (agent-shell-deck--targets "Interrupt session: ")))
+  (let ((working (seq-filter #'agent-shell-deck--busy-p buffers)))
+    (cond
+     ((null working)
+      (user-error "No agent is working in %s"
+                  (mapconcat #'buffer-name buffers ", ")))
+     ((null (cdr working))
+      (agent-shell-deck-compat-interrupt (car working)))
+     ((y-or-n-p (format "Interrupt %d agents (%s)? " (length working)
+                        (mapconcat #'buffer-name working ", ")))
+      (dolist (buffer working)
+        (agent-shell-deck-compat-interrupt buffer t))))))
 
-(defun agent-shell-deck-kill (buffer)
-  "Kill session BUFFER after confirmation, shutting down its agent.
-The transcript stays on disk; agents that support it can resume the
-conversation with `agent-shell-deck-resume'."
-  (interactive (list (agent-shell-deck--session-dwim "Kill session: ")))
-  (when (y-or-n-p (format "Kill agent session %s%s? "
-                          (buffer-name buffer)
-                          (if (memq (agent-shell-deck--status buffer)
-                                    '(working permission input))
-                              " (agent is working)"
-                            "")))
-    (kill-buffer buffer)))
+(defun agent-shell-deck-kill (buffers)
+  "Kill sessions BUFFERS after one confirmation, shutting down their agents.
+The transcripts stay on disk; agents that support it can resume the
+conversations with `agent-shell-deck-resume'.  Interactively, act on
+the sessions `agent-shell-deck--targets' chooses."
+  (interactive (list (agent-shell-deck--targets "Kill session: ")))
+  (let ((working (seq-count #'agent-shell-deck--busy-p buffers)))
+    (when (y-or-n-p (format "Kill %s%s? "
+                            (agent-shell-deck--describe buffers)
+                            (cond ((zerop working) "")
+                                  ((cdr buffers) (format " (%d working)" working))
+                                  (t " (agent is working)"))))
+      (mapc #'kill-buffer buffers))))
 
-(defun agent-shell-deck-acknowledge (buffer)
-  "Mark session BUFFER as reviewed, clearing its unread or failed mark.
+(defun agent-shell-deck-acknowledge (buffers)
+  "Mark sessions BUFFERS as reviewed, clearing their unread or failed marks.
 Sessions waiting on a permission decision or a question cannot be
-acknowledged; answer or interrupt them instead."
-  (interactive (list (agent-shell-deck--session-dwim "Acknowledge session: ")))
+acknowledged; answer or interrupt them instead.  Interactively, act on
+the sessions `agent-shell-deck--targets' chooses."
+  (interactive (list (agent-shell-deck--targets "Acknowledge session: ")))
   (agent-shell-deck--ensure-mode)
-  (unless (agent-shell-deck--acknowledge buffer)
-    (message "%s has nothing to acknowledge" (buffer-name buffer))))
+  (let ((count (seq-count #'agent-shell-deck--acknowledge buffers)))
+    (cond ((cdr buffers)
+           (message "Acknowledged %d session%s" count (if (= count 1) "" "s")))
+          ((zerop count)
+           (message "%s has nothing to acknowledge" (buffer-name (car buffers)))))))
 
 (defun agent-shell-deck-acknowledge-all ()
   "Clear the unread and failed marks of every session."

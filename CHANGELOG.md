@@ -5,8 +5,20 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Marks in the dashboard and sidebar (`m`, `u`, `U`); on a project
+  heading, `m` and `u` act on the whole project.
+- Folding projects (`TAB`, `S-TAB`) and moving between them (`M-n`,
+  `M-p`).
+
 ### Changed
 
+- Restart, interrupt, kill, acknowledge, peek (`SPC`) and tile (`T`)
+  act on the marked sessions, else on the project of a heading line,
+  else on the session at point, with one confirmation for several.
+  `agent-shell-deck-reload`, `-interrupt`, `-kill` and `-acknowledge`
+  take a list of buffers.
 - The dashboard groups sessions strictly by project; the "Needs
   attention" group is gone.  Headings show session and attention
   counts, and sessions needing you come first within their project.

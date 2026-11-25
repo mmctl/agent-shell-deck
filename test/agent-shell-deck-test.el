@@ -135,7 +135,7 @@
         (should (eq (agent-shell-deck-session-state session) 'exited))
         (should (agent-shell-deck-session-attention-p session))
         (should (equal (agent-shell-deck-session-detail session) "agent process exited")))
-      (agent-shell-deck-acknowledge shell)
+      (agent-shell-deck-acknowledge (list shell))
       (should (eq (agent-shell-deck-test--state shell) 'exited))
       (should-not (agent-shell-deck-session-attention-p (agent-shell-deck-session shell))))))
 
@@ -481,16 +481,16 @@ Only the files location detection reads are written."
 (ert-deftest agent-shell-deck-test-interrupt-requires-busy ()
   (agent-shell-deck-test--with-fake
     (let ((shell (agent-shell-deck-test--shell "s")))
-      (should-error (agent-shell-deck-interrupt shell) :type 'user-error))))
+      (should-error (agent-shell-deck-interrupt (list shell)) :type 'user-error))))
 
 (ert-deftest agent-shell-deck-test-kill-asks-first ()
   (agent-shell-deck-test--with-fake
     (let ((shell (agent-shell-deck-test--shell "s")))
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) nil)))
-        (agent-shell-deck-kill shell))
+        (agent-shell-deck-kill (list shell)))
       (should (buffer-live-p shell))
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) t)))
-        (agent-shell-deck-kill shell))
+        (agent-shell-deck-kill (list shell)))
       (should-not (buffer-live-p shell)))))
 
 (ert-deftest agent-shell-deck-test-read-session-without-sessions ()
@@ -601,14 +601,21 @@ Only the files location detection reads are written."
 
 (ert-deftest agent-shell-deck-test-dashboard-heading-line-commands ()
   (agent-shell-deck-test--with-fake
-    (agent-shell-deck-test--shell "s")
-    (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+    (let ((shell (agent-shell-deck-test--shell "s"))
+          (dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
       (unwind-protect
           (with-current-buffer dashboard
             (goto-char (point-min))
             (should-not (tabulated-list-get-id))
+            ;; Single-session commands need a session line ...
             (should-error (agent-shell-deck--session-dwim "x: ") :type 'user-error)
-            (should-error (call-interactively #'agent-shell-deck-kill) :type 'user-error))
+            ;; ... bulk ones act on the project of the heading.
+            (let (asked)
+              (cl-letf (((symbol-function 'y-or-n-p)
+                         (lambda (prompt) (setq asked prompt) nil)))
+                (call-interactively #'agent-shell-deck-kill))
+              (should (string-match-p "Kill agent session s\\?" asked))
+              (should (buffer-live-p shell))))
         (kill-buffer dashboard)))))
 
 (ert-deftest agent-shell-deck-test-dashboard-keeps-heading-line ()
@@ -908,6 +915,242 @@ Read from the header string `tabulated-list' builds, as
           (should (eq (key-binding "{") #'undefined))
           (should (eq (key-binding "}") #'undefined)))
       (kill-buffer dashboard))))
+
+;;;; Marks, folding and bulk commands
+
+(defmacro agent-shell-deck-test--with-fleet-dashboard (&rest body)
+  "Run BODY with `fleet' bound to fake sessions and `dashboard' shown.
+The fleet has two sessions in agent-shell-deck, then two in
+billing-service; the dashboard is selected, 100 columns wide."
+  (declare (indent 0))
+  `(agent-shell-deck-test--with-fake
+     (agent-shell-deck-test--with-dir dir
+       (let ((fleet (agent-shell-deck-test--fleet dir))
+             (dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+         (ignore fleet)
+         (unwind-protect
+             (agent-shell-deck-test--with-frame-width
+               (agent-shell-deck-test--render dashboard 100)
+               (goto-char (point-min))
+               ,@body)
+           (kill-buffer dashboard))))))
+
+(defun agent-shell-deck-test--goto (text)
+  "Move to the start of the first line containing TEXT."
+  (goto-char (point-min))
+  (search-forward text)
+  (forward-line 0))
+
+(defun agent-shell-deck-test--marked-lines ()
+  "Return the visible lines of the current buffer that carry a mark tag."
+  (seq-filter (lambda (line) (string-prefix-p ">" line))
+              (agent-shell-deck-test--visible-lines (current-buffer))))
+
+(ert-deftest agent-shell-deck-test-marks-survive-redraw ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--goto "Claude<2>")
+    (agent-shell-deck-dashboard-mark)
+    ;; Point moves on, as in Dired.
+    (should (string-match-p "billing-service" (agent-shell-deck-test--visible-line)))
+    (agent-shell-deck-dashboard--print)
+    (should (equal (length (agent-shell-deck-test--marked-lines)) 1))
+    (should (string-match-p "Claude<2>" (car (agent-shell-deck-test--marked-lines))))
+    (should (equal (agent-shell-deck-dashboard--mode-line) " 1 marked"))
+    (agent-shell-deck-test--goto "Claude<2>")
+    (agent-shell-deck-dashboard-unmark)
+    (should-not (agent-shell-deck-test--marked-lines))))
+
+(ert-deftest agent-shell-deck-test-mark-project-from-heading ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--goto "billing-service (")
+    (agent-shell-deck-dashboard-mark)
+    (should (equal (length (agent-shell-deck-test--marked-lines)) 2))
+    (should (equal (agent-shell-deck--targets "x: ") (list (nth 2 fleet) (nth 3 fleet))))
+    (agent-shell-deck-dashboard-unmark-all)
+    (should-not (agent-shell-deck-test--marked-lines))
+    (should-not agent-shell-deck-dashboard--marked)))
+
+(ert-deftest agent-shell-deck-test-targets-precedence ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    ;; A session line: that session.
+    (agent-shell-deck-test--goto "Codex")
+    (should (equal (agent-shell-deck--targets "x: ") (list (nth 2 fleet))))
+    ;; A heading: its project.
+    (agent-shell-deck-test--goto "agent-shell-deck (")
+    (should (equal (agent-shell-deck--targets "x: ") (list (nth 0 fleet) (nth 1 fleet))))
+    ;; Marks win wherever point is.
+    (agent-shell-deck-test--goto "Codex")
+    (agent-shell-deck-dashboard-mark)
+    (agent-shell-deck-test--goto "agent-shell-deck (")
+    (should (equal (agent-shell-deck--targets "x: ") (list (nth 2 fleet))))
+    ;; Killed sessions drop out of the marks.
+    (kill-buffer (nth 2 fleet))
+    (agent-shell-deck-dashboard--print)
+    (should (equal (agent-shell-deck--targets "x: ") (list (nth 0 fleet) (nth 1 fleet))))))
+
+(ert-deftest agent-shell-deck-test-fold-project ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    ;; From a session line, folding acts on its project and moves to the heading.
+    (agent-shell-deck-test--goto "Claude<2>")
+    (agent-shell-deck-dashboard-toggle-fold)
+    (should (string-prefix-p "agent-shell-deck (2)…" (agent-shell-deck-test--visible-line)))
+    (agent-shell-deck-dashboard--print)
+    (let ((lines (agent-shell-deck-test--visible-lines (current-buffer))))
+      (should-not (seq-some (lambda (l) (string-match-p "Claude<2>" l)) lines))
+      (should (seq-some (lambda (l) (string-match-p "Codex" l)) lines)))
+    ;; Marking a folded heading marks its hidden sessions.
+    (agent-shell-deck-dashboard-mark)
+    (should (equal (agent-shell-deck--targets "x: ") (list (nth 0 fleet) (nth 1 fleet))))
+    (agent-shell-deck-test--goto "agent-shell-deck (")
+    (agent-shell-deck-dashboard-toggle-fold)
+    (should (seq-some (lambda (l) (string-match-p "Claude<2>" l))
+                      (agent-shell-deck-test--visible-lines (current-buffer))))))
+
+(ert-deftest agent-shell-deck-test-fold-all ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-dashboard-toggle-fold-all)
+    (should (equal (agent-shell-deck-test--visible-lines (current-buffer))
+                   '("agent-shell-deck (2)…" "billing-service (2)…")))
+    (agent-shell-deck-dashboard-toggle-fold-all)
+    (should (= (length (agent-shell-deck-test--visible-lines (current-buffer))) 6))
+    ;; With some projects open, it folds them all.
+    (agent-shell-deck-test--goto "billing-service (")
+    (agent-shell-deck-dashboard-toggle-fold)
+    (agent-shell-deck-dashboard-toggle-fold-all)
+    (should (= (length (agent-shell-deck-test--visible-lines (current-buffer))) 2))))
+
+(ert-deftest agent-shell-deck-test-project-navigation ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--goto "Claude<2>")
+    (agent-shell-deck-dashboard-next-project)
+    (should (string-prefix-p "billing-service (" (agent-shell-deck-test--visible-line)))
+    (should-error (agent-shell-deck-dashboard-next-project) :type 'user-error)
+    (agent-shell-deck-test--goto "Codex")
+    (agent-shell-deck-dashboard-previous-project)
+    (should (string-prefix-p "billing-service (" (agent-shell-deck-test--visible-line)))
+    (agent-shell-deck-dashboard-previous-project)
+    (should (string-prefix-p "agent-shell-deck (" (agent-shell-deck-test--visible-line)))))
+
+(ert-deftest agent-shell-deck-test-dashboard-keys ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (should (eq (key-binding "m") #'agent-shell-deck-dashboard-mark))
+    (should (eq (key-binding "u") #'agent-shell-deck-dashboard-unmark))
+    (should (eq (key-binding "U") #'agent-shell-deck-dashboard-unmark-all))
+    (should (eq (key-binding (kbd "TAB")) #'agent-shell-deck-dashboard-toggle-fold))
+    (should (eq (key-binding (kbd "<backtab>")) #'agent-shell-deck-dashboard-toggle-fold-all))
+    (should (eq (key-binding (kbd "M-n")) #'agent-shell-deck-dashboard-next-project))
+    (should (eq (key-binding (kbd "M-p")) #'agent-shell-deck-dashboard-previous-project))))
+
+(ert-deftest agent-shell-deck-test-bulk-kill-asks-once ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--put (nth 3 fleet) :status 'busy)
+    (agent-shell-deck-test--goto "billing-service (")
+    (let ((prompts nil))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (p) (push p prompts) nil)))
+        (call-interactively #'agent-shell-deck-kill))
+      (should (= (length prompts) 1))
+      (should (string-match-p "Kill 2 agent sessions (.*Codex.*) (1 working)\\?"
+                              (car prompts)))
+      (should (buffer-live-p (nth 2 fleet)))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) t)))
+        (call-interactively #'agent-shell-deck-kill))
+      (should-not (buffer-live-p (nth 2 fleet)))
+      (should-not (buffer-live-p (nth 3 fleet)))
+      (should (buffer-live-p (nth 0 fleet))))))
+
+(ert-deftest agent-shell-deck-test-bulk-interrupt-skips-idle ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--put (nth 0 fleet) :status 'busy)
+    (agent-shell-deck-test--put (nth 1 fleet) :status 'blocked)
+    (let ((interrupted nil)
+          (prompts nil))
+      (cl-letf (((symbol-function 'agent-shell-deck-compat-interrupt)
+                 (lambda (buffer &optional no-confirm)
+                   (push (cons buffer no-confirm) interrupted)))
+                ((symbol-function 'y-or-n-p) (lambda (p) (push p prompts) t)))
+        ;; One working session: upstream's own confirmation applies.
+        (agent-shell-deck-interrupt (list (nth 0 fleet) (nth 2 fleet)))
+        (should (equal interrupted (list (cons (nth 0 fleet) nil))))
+        (should-not prompts)
+        ;; Several: one confirmation here, none per session.
+        (setq interrupted nil)
+        (agent-shell-deck-interrupt fleet)
+        (should (= (length prompts) 1))
+        (should (equal (sort (mapcar #'car interrupted) :key #'buffer-name)
+                       (sort (list (nth 0 fleet) (nth 1 fleet)) :key #'buffer-name)))
+        (should (seq-every-p #'cdr interrupted))
+        (should-error (agent-shell-deck-interrupt (list (nth 2 fleet))) :type 'user-error)))))
+
+(ert-deftest agent-shell-deck-test-bulk-acknowledge ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (dolist (shell fleet)
+      (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn"))
+    (agent-shell-deck-acknowledge (list (nth 0 fleet) (nth 1 fleet)))
+    (should (equal (mapcar #'agent-shell-deck-test--state fleet)
+                   '(ready ready unread unread)))))
+
+(ert-deftest agent-shell-deck-test-bulk-reload ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--put (nth 0 fleet) :session-id "s0")
+    (let ((restarted nil)
+          (prompts nil))
+      (cl-letf (((symbol-function 'agent-shell-deck-compat-restart)
+                 (lambda (buffer id) (push (cons buffer id) restarted)))
+                ((symbol-function 'y-or-n-p) (lambda (p) (push p prompts) nil)))
+        ;; Sessions without an id would lose their conversation: one
+        ;; question names them; declining restarts nothing.
+        (should-error (agent-shell-deck-reload (list (nth 0 fleet) (nth 1 fleet)))
+                      :type 'user-error)
+        (should-not restarted)
+        (should (string-match-p "Claude Agent @ agent-shell-deck<2>" (car prompts)))
+        (should (= (length prompts) 1))
+        ;; With ids for all, nothing is asked.
+        (setq prompts nil)
+        (agent-shell-deck-test--put (nth 1 fleet) :session-id "s1")
+        (agent-shell-deck-reload (list (nth 0 fleet) (nth 1 fleet)))
+        (should-not prompts)
+        (should (equal (sort restarted :key #'cdr)
+                       (list (cons (nth 0 fleet) "s0") (cons (nth 1 fleet) "s1"))))))))
+
+(ert-deftest agent-shell-deck-test-bulk-reload-skips-busy-and-continues ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (dolist (shell fleet)
+      (agent-shell-deck-test--put shell :session-id (buffer-name shell)))
+    (agent-shell-deck-test--put (nth 1 fleet) :status 'busy)
+    (let ((restarted nil)
+          (messages nil))
+      (cl-letf (((symbol-function 'agent-shell-deck-compat-restart)
+                 (lambda (buffer _id)
+                   (when (eq buffer (nth 2 fleet))
+                     (user-error "Cancelled"))
+                   (push buffer restarted)))
+                ((symbol-function 'message)
+                 (lambda (format &rest args) (push (apply #'format-message format args) messages))))
+        (agent-shell-deck-reload fleet))
+      ;; The working session is left alone, a refusal does not stop the
+      ;; rest, and the report names both.
+      (should (equal (sort restarted :key #'buffer-name)
+                     (sort (list (nth 0 fleet) (nth 3 fleet)) :key #'buffer-name)))
+      (should (string-match-p "Restarted 2 of 4" (car messages)))
+      (should (string-match-p "agent-shell-deck<2>: working" (car messages)))
+      (should (string-match-p "Codex Agent @ billing-service: Cancelled" (car messages)))
+      ;; The dashboard keeps its window.
+      (should (eq (window-buffer) dashboard)))))
+
+(ert-deftest agent-shell-deck-test-marks-survive-sort ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--goto "Codex")
+    (agent-shell-deck-dashboard-mark)
+    (agent-shell-deck-test--goto "Codex")
+    (tabulated-list-sort 1)
+    (should (equal (length (agent-shell-deck-test--marked-lines)) 1))))
+
+(ert-deftest agent-shell-deck-test-mark-count-ignores-killed ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--goto "Codex")
+    (agent-shell-deck-dashboard-mark)
+    (kill-buffer (nth 2 fleet))
+    (should-not (agent-shell-deck-dashboard--mode-line))))
 
 (ert-deftest agent-shell-deck-test-since-column ()
   (should (equal (agent-shell-deck-dashboard--since nil) ""))

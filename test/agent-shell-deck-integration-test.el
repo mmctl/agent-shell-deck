@@ -123,7 +123,7 @@ Submitting displays the shell; a shell being looked at is not marked."
     (agent-shell-deck-test--submit shell "slow")
     (agent-shell-deck-test--wait
      (lambda () (eq (agent-shell-deck-test--state shell) 'working)))
-    (agent-shell-deck-interrupt shell)
+    (agent-shell-deck-interrupt (list shell))
     (agent-shell-deck-test--wait
      (lambda () (eq (agent-shell-deck-test--state shell) 'ready)))
     (should-not (agent-shell-deck-session-mark (agent-shell-deck-session shell)))))
@@ -142,7 +142,7 @@ Submitting displays the shell; a shell being looked at is not marked."
     (agent-shell-deck-test--wait
      (lambda () (eq (agent-shell-deck-test--state shell) 'exited)))
     (should (agent-shell-deck-session-attention-p (agent-shell-deck-session shell)))
-    (agent-shell-deck-acknowledge shell)
+    (agent-shell-deck-acknowledge (list shell))
     (should (eq (agent-shell-deck-test--state shell) 'exited))
     (should-not (agent-shell-deck-session-attention-p (agent-shell-deck-session shell)))))
 
@@ -188,7 +188,7 @@ Submitting displays the shell; a shell being looked at is not marked."
     (agent-shell-deck-test--wait
      (lambda () (eq (agent-shell-deck-test--state shell) 'unread)))
     (let ((name (buffer-name shell)))
-      (agent-shell-deck-reload shell)
+      (agent-shell-deck-reload (list shell))
       (should-not (buffer-live-p shell))
       (let ((new (get-buffer name)))
         (should (agent-shell-deck-compat-shell-p new))

@@ -84,8 +84,12 @@ finished a turn before that are not marked.
 
 ## Dashboard
 
-`M-x agent-shell-deck` opens `*Agent Deck*`.  Commands act on the session
-on the current line:
+`M-x agent-shell-deck` opens `*Agent Deck*`.
+
+Commands marked "targets" below act on several sessions: the marked
+sessions if any, else all sessions of the project when point is on its
+heading, else the session on the current line.  The others act on the
+session on the current line.
 
 | Key | Command |
 |---|---|
@@ -93,15 +97,26 @@ on the current line:
 | `o` / `C-o` | Show it in another window, selecting it / keeping point here |
 | `c` / `C` | New session / resume an earlier session, in the project at point |
 | `r` | Rename |
-| `R` | Restart the agent and resume its conversation (`C-u R`: fresh conversation, after confirmation) |
-| `i` | Interrupt (cancels pending permission requests) |
-| `k` | Kill the session, after confirmation |
-| `a` / `A` | Acknowledge this session / all sessions |
+| `R` | Restart the agents and resume their conversations (targets; `C-u R`: fresh conversations).  Losing a conversation is confirmed once.  Of several sessions, working ones are skipped and the rest are shown outside the selected window |
+| `i` | Interrupt the working agents (targets; cancels pending permission requests).  Several are confirmed together |
+| `k` | Kill the sessions, after one confirmation (targets) |
+| `a` / `A` | Acknowledge (targets) / all sessions |
+| `m` / `u` | Mark / unmark the session, or on a heading every session of the project |
+| `U` | Unmark all |
+| `TAB` | Fold or unfold the project at point (from its heading or any of its sessions) |
+| `S-TAB` | Fold all projects, or unfold them if all are folded |
+| `M-n` / `M-p` | Next / previous project heading |
 | `j` | Visit the next session needing attention |
 | `W` / `D` | Create a worktree with a new agent / remove the worktree at point |
 | `v` | Magit (or `vc-dir`) for the session's checkout |
 | `g` | Refresh |
 | `S` | Sort by column (from `tabulated-list-mode`) |
+
+Marked sessions carry a `>` and stay marked across updates and folding;
+the mode line shows how many are marked.  A restarted session is a new
+buffer and comes back unmarked.  A folded project shows its
+heading only, ending in `…`.  Marks and folds belong to each list: the
+dashboard and the workspace sidebar have their own.
 
 Sessions are grouped by project, projects sorted by name, and sorted by
 urgency within a project.  Each heading shows the number of sessions
@@ -177,8 +192,8 @@ Sidebar keys, in addition to the dashboard's:
 
 | Key | Command |
 |---|---|
-| `SPC` | Show the session in the main area, keeping the sidebar selected |
-| `T` | Tile sessions in a grid (`C-u N T`: the N most urgent) |
+| `SPC` | Show the targets in the main area, tiled if several, keeping the sidebar selected |
+| `T` | Tile the targets in a grid and select the first (`C-u N T`: the N most urgent) |
 | `+` | Add the session at point to the tiled sessions |
 
 Also available: `agent-shell-deck-workspace-close`,

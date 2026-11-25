@@ -208,10 +208,13 @@ alist, for events in `agent-shell-deck-compat-events' only."
   "Stop calling FUNCTION for new agent shell buffers."
   (remove-hook 'agent-shell-mode-hook function))
 
-(defun agent-shell-deck-compat-interrupt (buffer)
-  "Interrupt the agent of shell BUFFER, asking first as agent-shell does."
+(defun agent-shell-deck-compat-interrupt (buffer &optional no-confirm)
+  "Interrupt the agent of shell BUFFER, asking first as agent-shell does.
+With NO-CONFIRM, do not ask: the caller has."
   (with-current-buffer buffer
-    (agent-shell-interrupt)))
+    (let ((agent-shell-confirm-interrupt
+           (and (not no-confirm) agent-shell-confirm-interrupt)))
+      (agent-shell-interrupt))))
 
 (defun agent-shell-deck-compat-restart (buffer &optional session-id)
   "Restart shell BUFFER, resuming SESSION-ID if non-nil.

@@ -97,6 +97,13 @@ workspace sidebar.  Other dashboards use it in narrow windows.")
   "W"   #'agent-shell-deck-worktree-new
   "D"   #'agent-shell-deck-worktree-remove
   "v"   #'agent-shell-deck-worktree-status
+  "m"   #'agent-shell-deck-dashboard-mark
+  "u"   #'agent-shell-deck-dashboard-unmark
+  "U"   #'agent-shell-deck-dashboard-unmark-all
+  "TAB" #'agent-shell-deck-dashboard-toggle-fold
+  "<backtab>" #'agent-shell-deck-dashboard-toggle-fold-all
+  "M-n" #'agent-shell-deck-dashboard-next-project
+  "M-p" #'agent-shell-deck-dashboard-previous-project
   ;; Column widths follow the window and are recomputed on every redraw.
   "{"   #'undefined
   "}"   #'undefined)
@@ -111,7 +118,9 @@ workspace sidebar.  Other dashboards use it in narrow windows.")
 
 (define-derived-mode agent-shell-deck-dashboard-mode tabulated-list-mode "Agent-Deck"
   "Major mode listing agent-shell sessions, grouped by project.
-Within a project, sessions needing attention come first.  The list
+Within a project, sessions needing attention come first.  Commands
+that can act on several sessions act on the marked ones, else on the
+project of a heading line, else on the session at point.  The list
 updates as agents report events, and its columns follow the width of
 the window: narrow windows get a compact layout with one-character
 state glyphs.
@@ -119,8 +128,11 @@ state glyphs.
 \\{agent-shell-deck-dashboard-mode-map}"
   :group 'agent-shell-deck
   (setq-local agent-shell-deck-session-at-point-function #'agent-shell-deck-dashboard--id)
+  (setq-local agent-shell-deck-targets-function #'agent-shell-deck-dashboard--targets)
+  (setq-local mode-line-process '(:eval (agent-shell-deck-dashboard--mode-line)))
   (setq-local tabulated-list-padding 1)
   (setq-local tabulated-list-groups #'agent-shell-deck-dashboard--groups)
+  (setq-local tabulated-list-printer #'agent-shell-deck-dashboard--print-entry)
   (setq-local revert-buffer-function #'agent-shell-deck-dashboard--revert)
   (setq-local truncate-lines t)
   (add-hook 'window-size-change-functions #'agent-shell-deck-dashboard--refit nil t)
@@ -366,17 +378,19 @@ project has the same name."
                        (t name)))
                groups names)))
 
-(defun agent-shell-deck-dashboard--heading (title root sessions width)
+(defun agent-shell-deck-dashboard--heading (title root sessions width &optional folded)
   "Return the heading of the group TITLE of SESSIONS, at most WIDTH wide.
 The title is shortened to keep the session and attention counts in
-view.  ROOT, the project root or nil, is shown as help."
+view.  ROOT, the project root or nil, is shown as help.  FOLDED adds
+an ellipsis, as Magit shows folded sections."
   (let* ((waiting (seq-count #'agent-shell-deck-session-attention-p sessions))
          (attention (cond ((zerop waiting) "")
                           ((agent-shell-deck-dashboard--compact-p) (format ", %d!" waiting))
                           (t (format ", %d %s you" waiting (if (= waiting 1) "needs" "need")))))
          (counts (concat (format " (%d" (length sessions))
                          (propertize attention 'face 'agent-shell-deck-mode-line)
-                         ")"))
+                         ")"
+                         (if folded "…" "")))
          (heading (agent-shell-deck-dashboard--fit
                    (concat (agent-shell-deck-dashboard--fit
                             title (- width (string-width counts)))
@@ -390,6 +404,12 @@ view.  ROOT, the project root or nil, is shown as help."
 (defvar-local agent-shell-deck-dashboard--sessions nil
   "Sessions to display at the next print, or nil to fetch them.")
 
+(defvar-local agent-shell-deck-dashboard--marked nil
+  "Marked shell buffers of this dashboard.")
+
+(defvar-local agent-shell-deck-dashboard--folded nil
+  "Project roots of the folded groups of this dashboard; nil for no project.")
+
 (defun agent-shell-deck-dashboard--groups ()
   "Return the variable `tabulated-list-groups' for the current sessions."
   (let* ((sessions (or agent-shell-deck-dashboard--sessions
@@ -398,8 +418,13 @@ view.  ROOT, the project root or nil, is shown as help."
          (width (or agent-shell-deck-dashboard--width (window-max-chars-per-line))))
     (setq agent-shell-deck-dashboard--sessions nil)
     (cl-mapcar (lambda (group title)
-                 (cons (agent-shell-deck-dashboard--heading title (car group) (cdr group) width)
-                       (mapcar #'agent-shell-deck-dashboard--entry (cdr group))))
+                 (let ((folded (member (car group) agent-shell-deck-dashboard--folded)))
+                   (cons (propertize
+                          (agent-shell-deck-dashboard--heading
+                           title (car group) (cdr group) width folded)
+                          'agent-shell-deck-group (list (car group)))
+                         (unless folded
+                           (mapcar #'agent-shell-deck-dashboard--entry (cdr group))))))
                groups (agent-shell-deck-dashboard--group-titles groups))))
 
 ;;;; Printing
@@ -418,6 +443,7 @@ keeps its session (or line, on a heading) at the same screen line."
                  (get-buffer-window-list nil nil t)))
         (sessions (or sessions (agent-shell-deck-sessions)))
         (width (agent-shell-deck-dashboard--window-width)))
+    (agent-shell-deck-dashboard--prune sessions)
     (setq agent-shell-deck-dashboard--width width
           agent-shell-deck-dashboard--sessions sessions)
     (agent-shell-deck-dashboard--set-layout
@@ -485,6 +511,155 @@ keeps its session (or line, on a heading) at the same screen line."
         (agent-shell-deck-dashboard-mode)
         (agent-shell-deck-dashboard--print)
         (current-buffer))))
+
+;;;; Marks and folding
+
+(defun agent-shell-deck-dashboard--prune (sessions)
+  "Forget marks and folds of sessions and projects not among SESSIONS."
+  (let ((buffers (mapcar #'agent-shell-deck-session-buffer sessions))
+        (roots (mapcar (lambda (s) (agent-shell-deck-location-root
+                                    (agent-shell-deck-session-location s)))
+                       sessions)))
+    (setq agent-shell-deck-dashboard--marked
+          (seq-filter (lambda (b) (memq b buffers)) agent-shell-deck-dashboard--marked)
+          agent-shell-deck-dashboard--folded
+          (seq-filter (lambda (r) (member r roots)) agent-shell-deck-dashboard--folded))))
+
+(defun agent-shell-deck-dashboard--print-entry (id cols)
+  "Print the entry ID with COLS, tagged if marked.
+The `tabulated-list-printer' of the dashboard, so that every print,
+including sorting, shows the marks."
+  (tabulated-list-print-entry id cols)
+  (when (memq id agent-shell-deck-dashboard--marked)
+    (save-excursion
+      (forward-line -1)
+      (tabulated-list-put-tag ">"))))
+
+(defun agent-shell-deck-dashboard--mode-line ()
+  "Return the mode-line count of marked sessions, which folds may hide."
+  (when-let* ((marked (seq-filter #'buffer-live-p agent-shell-deck-dashboard--marked)))
+    (format " %d marked" (length marked))))
+
+(defun agent-shell-deck-dashboard--heading-group (&optional pos)
+  "Return the group of the heading at POS as (ROOT), or nil if no heading."
+  (get-text-property (or pos (pos-bol)) 'agent-shell-deck-group))
+
+(defun agent-shell-deck-dashboard--group-at-point ()
+  "Return the group of the line at point as (ROOT): its own or the one above."
+  (save-excursion
+    (forward-line 0)
+    (let (group)
+      (while (and (not (setq group (agent-shell-deck-dashboard--heading-group)))
+                  (zerop (forward-line -1))))
+      group)))
+
+(defun agent-shell-deck-dashboard--group-buffers (root)
+  "Return the shell buffers of the sessions of the project at ROOT.
+ROOT nil stands for sessions outside any project.  Buffers are in
+display order."
+  (mapcar #'agent-shell-deck-session-buffer
+          (cdr (assoc root (agent-shell-deck-dashboard-group (agent-shell-deck-sessions))))))
+
+(defun agent-shell-deck-dashboard--targets ()
+  "Return the sessions commands act on: marked, else heading's, else at point."
+  (cond
+   ((seq-filter #'buffer-live-p agent-shell-deck-dashboard--marked))
+   ((agent-shell-deck-dashboard--heading-group)
+    (agent-shell-deck-dashboard--group-buffers
+     (car (agent-shell-deck-dashboard--heading-group))))
+   ((agent-shell-deck--session-at-point)
+    (list (agent-shell-deck--session-at-point)))))
+
+(defun agent-shell-deck-dashboard--goto-group (root)
+  "Move to the heading of the group of ROOT, if shown."
+  (when-let* ((pos (save-excursion
+                     (goto-char (point-min))
+                     (let (found)
+                       (while (and (not found) (not (eobp)))
+                         (if (equal (agent-shell-deck-dashboard--heading-group) (list root))
+                             (setq found (point))
+                           (forward-line 1)))
+                       found))))
+    (goto-char pos)))
+
+(defun agent-shell-deck-dashboard--set-marks (mark)
+  "Mark (MARK non-nil) or unmark the sessions at point, then move on.
+On a heading, that is the project's sessions, and point moves to the
+next heading; on a session line, point moves to the next line."
+  (let* ((group (agent-shell-deck-dashboard--heading-group))
+         (buffers (if group
+                      (agent-shell-deck-dashboard--group-buffers (car group))
+                    (list (agent-shell-deck-dashboard--require-id)))))
+    (setq agent-shell-deck-dashboard--marked
+          (if mark
+              (seq-uniq (append agent-shell-deck-dashboard--marked buffers))
+            (seq-difference agent-shell-deck-dashboard--marked buffers)))
+    (agent-shell-deck-dashboard--print)
+    (if group
+        (progn (agent-shell-deck-dashboard--goto-group (car group))
+               (ignore-errors (agent-shell-deck-dashboard-next-project)))
+      (forward-line 1))))
+
+(defun agent-shell-deck-dashboard-mark ()
+  "Mark the session at point, or on a heading, all sessions of the project."
+  (interactive nil agent-shell-deck-dashboard-mode)
+  (agent-shell-deck-dashboard--set-marks t))
+
+(defun agent-shell-deck-dashboard-unmark ()
+  "Unmark the session at point, or on a heading, all sessions of the project."
+  (interactive nil agent-shell-deck-dashboard-mode)
+  (agent-shell-deck-dashboard--set-marks nil))
+
+(defun agent-shell-deck-dashboard-unmark-all ()
+  "Unmark every session."
+  (interactive nil agent-shell-deck-dashboard-mode)
+  (setq agent-shell-deck-dashboard--marked nil)
+  (agent-shell-deck-dashboard--print))
+
+(defun agent-shell-deck-dashboard-toggle-fold ()
+  "Fold or unfold the project at point, from its heading or any session.
+A folded project shows its heading only."
+  (interactive nil agent-shell-deck-dashboard-mode)
+  (let ((root (car (or (agent-shell-deck-dashboard--group-at-point)
+                       (user-error "No project here")))))
+    (setq agent-shell-deck-dashboard--folded
+          (if (member root agent-shell-deck-dashboard--folded)
+              (delete root agent-shell-deck-dashboard--folded)
+            (cons root agent-shell-deck-dashboard--folded)))
+    (agent-shell-deck-dashboard--print)
+    (agent-shell-deck-dashboard--goto-group root)))
+
+(defun agent-shell-deck-dashboard-toggle-fold-all ()
+  "Fold every project, or unfold them all if all are folded."
+  (interactive nil agent-shell-deck-dashboard-mode)
+  (let ((root (car (agent-shell-deck-dashboard--group-at-point)))
+        (roots (mapcar #'car (agent-shell-deck-dashboard-group (agent-shell-deck-sessions)))))
+    (setq agent-shell-deck-dashboard--folded
+          (unless (seq-every-p (lambda (r) (member r agent-shell-deck-dashboard--folded)) roots)
+            roots))
+    (agent-shell-deck-dashboard--print)
+    (agent-shell-deck-dashboard--goto-group root)))
+
+(defun agent-shell-deck-dashboard--next-heading (direction)
+  "Move to the next project heading in DIRECTION, 1 or -1."
+  (let ((pos (save-excursion
+               (forward-line 0)
+               (let (found)
+                 (while (and (not found) (zerop (forward-line direction)) (not (eobp)))
+                   (when (agent-shell-deck-dashboard--heading-group)
+                     (setq found (point))))
+                 found))))
+    (goto-char (or pos (user-error "No %s project" (if (> direction 0) "next" "previous"))))))
+
+(defun agent-shell-deck-dashboard-next-project ()
+  "Move to the heading of the next project."
+  (interactive nil agent-shell-deck-dashboard-mode)
+  (agent-shell-deck-dashboard--next-heading 1))
+
+(defun agent-shell-deck-dashboard-previous-project ()
+  "Move to the heading of the previous project."
+  (interactive nil agent-shell-deck-dashboard-mode)
+  (agent-shell-deck-dashboard--next-heading -1))
 
 ;;;; Commands
 

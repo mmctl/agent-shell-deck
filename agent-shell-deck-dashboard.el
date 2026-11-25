@@ -79,6 +79,14 @@ workspace sidebar.  Other dashboards use it in narrow windows.")
 (defvar-local agent-shell-deck-dashboard--width nil
   "Window width the current layout was made for, or nil.")
 
+(defvar-local agent-shell-deck-dashboard--root nil
+  "Project root this list is limited to, or nil to list every session.")
+
+(defvar agent-shell-deck-dashboard-heading-marker-function nil
+  "Function returning a marker for a project heading, or nil.
+Called with the project root, or nil for sessions outside any project;
+a non-nil string is shown after the heading's counts.")
+
 (defvar-keymap agent-shell-deck-dashboard-mode-map
   :doc "Keymap for `agent-shell-deck-dashboard-mode'."
   :parent tabulated-list-mode-map
@@ -98,6 +106,7 @@ workspace sidebar.  Other dashboards use it in narrow windows.")
   "D"   #'agent-shell-deck-worktree-remove
   "v"   #'agent-shell-deck-worktree-status
   "s"   #'agent-shell-deck-send
+  "w"   #'agent-shell-deck-workspace-project
   "m"   #'agent-shell-deck-dashboard-mark
   "u"   #'agent-shell-deck-dashboard-unmark
   "U"   #'agent-shell-deck-dashboard-unmark-all
@@ -112,6 +121,7 @@ workspace sidebar.  Other dashboards use it in narrow windows.")
 (declare-function agent-shell-deck-worktree-new "agent-shell-deck-worktree")
 (declare-function agent-shell-deck-worktree-remove "agent-shell-deck-worktree")
 (declare-function agent-shell-deck-worktree-status "agent-shell-deck-worktree")
+(declare-function agent-shell-deck-workspace-project "agent-shell-deck-workspace")
 
 (defun agent-shell-deck-dashboard--id ()
   "Return the shell buffer on the current line, or nil."
@@ -391,7 +401,11 @@ an ellipsis, as Magit shows folded sections."
          (counts (concat (format " (%d" (length sessions))
                          (propertize attention 'face 'agent-shell-deck-mode-line)
                          ")"
-                         (if folded "…" "")))
+                         (if folded "…" "")
+                         (when-let* ((marker (and agent-shell-deck-dashboard-heading-marker-function
+                                                  (funcall agent-shell-deck-dashboard-heading-marker-function
+                                                           root))))
+                           (concat " " marker))))
          (heading (agent-shell-deck-dashboard--fit
                    (concat (agent-shell-deck-dashboard--fit
                             title (- width (string-width counts)))
@@ -414,7 +428,7 @@ an ellipsis, as Magit shows folded sections."
 (defun agent-shell-deck-dashboard--groups ()
   "Return the variable `tabulated-list-groups' for the current sessions."
   (let* ((sessions (or agent-shell-deck-dashboard--sessions
-                       (agent-shell-deck-sessions)))
+                       (agent-shell-deck-dashboard--listed (agent-shell-deck-sessions))))
          (groups (agent-shell-deck-dashboard-group sessions))
          (width (or agent-shell-deck-dashboard--width (window-max-chars-per-line))))
     (setq agent-shell-deck-dashboard--sessions nil)
@@ -430,6 +444,15 @@ an ellipsis, as Magit shows folded sections."
 
 ;;;; Printing
 
+(defun agent-shell-deck-dashboard--listed (sessions)
+  "Return the SESSIONS this list shows: those of its project, if limited."
+  (if agent-shell-deck-dashboard--root
+      (seq-filter (lambda (s) (equal (agent-shell-deck-location-root
+                                      (agent-shell-deck-session-location s))
+                                     agent-shell-deck-dashboard--root))
+                  sessions)
+    sessions))
+
 (defun agent-shell-deck-dashboard--print (&optional sessions)
   "Redraw the current dashboard from SESSIONS, keeping each window's row.
 Without SESSIONS, take fresh snapshots.  The layout is recomputed for
@@ -442,7 +465,8 @@ keeps its session (or line, on a heading) at the same screen line."
                            (or (tabulated-list-get-id) (line-number-at-pos))
                            (count-screen-lines (window-start) (pos-bol)))))
                  (get-buffer-window-list nil nil t)))
-        (sessions (or sessions (agent-shell-deck-sessions)))
+        (sessions (agent-shell-deck-dashboard--listed
+                   (or sessions (agent-shell-deck-sessions))))
         (width (agent-shell-deck-dashboard--window-width)))
     (agent-shell-deck-dashboard--prune sessions)
     (setq agent-shell-deck-dashboard--width width
@@ -559,7 +583,8 @@ including sorting, shows the marks."
 ROOT nil stands for sessions outside any project.  Buffers are in
 display order."
   (mapcar #'agent-shell-deck-session-buffer
-          (cdr (assoc root (agent-shell-deck-dashboard-group (agent-shell-deck-sessions))))))
+          (cdr (assoc root (agent-shell-deck-dashboard-group
+                            (agent-shell-deck-dashboard--listed (agent-shell-deck-sessions)))))))
 
 (defun agent-shell-deck-dashboard--targets ()
   "Return the sessions commands act on: marked, else heading's, else at point."
@@ -634,7 +659,8 @@ A folded project shows its heading only."
   "Fold every project, or unfold them all if all are folded."
   (interactive nil agent-shell-deck-dashboard-mode)
   (let ((root (car (agent-shell-deck-dashboard--group-at-point)))
-        (roots (mapcar #'car (agent-shell-deck-dashboard-group (agent-shell-deck-sessions)))))
+        (roots (mapcar #'car (agent-shell-deck-dashboard-group
+                              (agent-shell-deck-dashboard--listed (agent-shell-deck-sessions))))))
     (setq agent-shell-deck-dashboard--folded
           (unless (seq-every-p (lambda (r) (member r agent-shell-deck-dashboard--folded)) roots)
             roots))

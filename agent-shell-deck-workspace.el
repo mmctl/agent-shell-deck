@@ -23,14 +23,16 @@
 
 ;;; Commentary:
 
-;; An optional tab dedicated to agents: a compact session list in a side
+;; Optional tabs dedicated to agents: a compact session list in a side
 ;; window and agent shells in the main area, one at a time or tiled.
+;; One workspace lists every session; a project can also have a
+;; workspace of its own.
 ;;
-;; While the workspace tab is current, sessions opened through
+;; While a workspace tab is current, sessions opened through
 ;; agent-shell-deck (from the sidebar, the dashboard, or
-;; `agent-shell-deck-next') are shown in the main area.  Nothing else
-;; about window management changes: other buffers display as usual,
-;; and other tabs are unaffected.
+;; `agent-shell-deck-next') are shown in its main area, and sessions of
+;; a project with a workspace switch to that tab.  Nothing else about
+;; window management changes: other buffers display as usual.
 
 ;;; Code:
 
@@ -39,9 +41,10 @@
 (require 'tab-bar)
 
 (defcustom agent-shell-deck-workspace-tab-name "Agents"
-  "Name of the workspace tab.
-The workspace is recognized by this name, so renaming the tab detaches
-it."
+  "Name of the workspace tab listing every session.
+A project workspace is named after it and the project, as in
+\"Agents: my-project\".  Workspace tabs are recognized by a tab
+parameter, not by name, so they can be renamed."
   :type 'string
   :group 'agent-shell-deck)
 
@@ -56,47 +59,80 @@ it."
   :group 'agent-shell-deck)
 
 (defconst agent-shell-deck-workspace--sidebar-name "*Agent Deck Sidebar*"
-  "Name of the sidebar buffer.")
+  "Name of the sidebar buffer of the workspace listing every session.")
 
-;;;; Tab
+;;;; Tabs
 
-(defun agent-shell-deck-workspace--tab-p (tab)
-  "Return non-nil if TAB is a workspace tab.
-Only an explicitly named tab counts, so an automatically named tab whose
-buffer happens to share the name is not mistaken for the workspace."
-  (and (alist-get 'explicit-name tab)
-       (equal (alist-get 'name tab) agent-shell-deck-workspace-tab-name)))
+;; A workspace tab carries its scope in the tab parameter
+;; `agent-shell-deck-scope': `all' for the workspace listing every
+;; session, or the root of the project a project workspace is for.
+;; tab-bar keeps unknown tab parameters across tab switches, renames
+;; and `tab-bar-undo-close-tab'.
 
-(defun agent-shell-deck-workspace--tab (&optional frame)
-  "Return the workspace tab of FRAME, or nil."
-  (seq-find #'agent-shell-deck-workspace--tab-p (funcall tab-bar-tabs-function frame)))
+(defun agent-shell-deck-workspace--scope (tab)
+  "Return the scope of TAB if it is a workspace tab, else nil."
+  (alist-get 'agent-shell-deck-scope (cdr tab)))
 
-(defun agent-shell-deck-workspace-active-p (&optional frame)
-  "Return non-nil if the current tab of FRAME is the workspace."
-  (agent-shell-deck-workspace--tab-p
+(defun agent-shell-deck-workspace--current-scope (&optional frame)
+  "Return the scope of the current tab of FRAME, or nil if no workspace."
+  (agent-shell-deck-workspace--scope
    (assq 'current-tab (funcall tab-bar-tabs-function frame))))
 
-(defun agent-shell-deck-workspace--count-tabs ()
-  "Return the number of workspace tabs across all frames."
+(defun agent-shell-deck-workspace--tab (&optional scope frame)
+  "Return the workspace tab of FRAME for SCOPE, by default `all', or nil."
+  (let ((scope (or scope 'all)))
+    (seq-find (lambda (tab) (equal (agent-shell-deck-workspace--scope tab) scope))
+              (funcall tab-bar-tabs-function frame))))
+
+(defun agent-shell-deck-workspace-active-p (&optional frame)
+  "Return non-nil if the current tab of FRAME is a workspace."
+  (and (agent-shell-deck-workspace--current-scope frame) t))
+
+(defun agent-shell-deck-workspace--set-scope (scope)
+  "Make the current tab the workspace for SCOPE."
+  (setf (alist-get 'agent-shell-deck-scope
+                   (cdr (assq 'current-tab (funcall tab-bar-tabs-function))))
+        scope))
+
+(defun agent-shell-deck-workspace--select-tab (tab)
+  "Make TAB, a tab of the selected frame, the current one."
+  (unless (eq (car tab) 'current-tab)
+    (tab-bar-select-tab (1+ (seq-position (funcall tab-bar-tabs-function) tab)))))
+
+(defun agent-shell-deck-workspace--count-tabs (&optional scope)
+  "Return the number of workspace tabs for SCOPE across all frames.
+Without SCOPE, count every workspace tab."
   (seq-reduce (lambda (count frame)
-                (+ count (seq-count #'agent-shell-deck-workspace--tab-p
+                (+ count (seq-count (lambda (tab)
+                                      (let ((tab-scope (agent-shell-deck-workspace--scope tab)))
+                                        (and tab-scope (or (null scope) (equal tab-scope scope)))))
                                     (funcall tab-bar-tabs-function frame))))
               (frame-list) 0))
 
-(defun agent-shell-deck-workspace--release-sidebar ()
-  "Kill the sidebar buffer and stop watching tab closes."
-  (remove-hook 'tab-bar-tab-pre-close-functions
-               #'agent-shell-deck-workspace--before-tab-close)
-  (when-let* ((sidebar (get-buffer agent-shell-deck-workspace--sidebar-name)))
-    (kill-buffer sidebar)))
-
 (defun agent-shell-deck-workspace--before-tab-close (tab only)
-  "Release the sidebar if TAB is the last workspace tab being closed.
-ONLY is non-nil when TAB is the frame's only tab, which is not closed."
-  (when (and (not only)
-             (agent-shell-deck-workspace--tab-p tab)
-             (<= (agent-shell-deck-workspace--count-tabs) 1))
-    (agent-shell-deck-workspace--release-sidebar)))
+  "Kill the sidebar of TAB if it is the last workspace tab for its scope.
+ONLY is non-nil when TAB is the frame's only tab, which is not closed.
+Stop watching tab closes with the last workspace tab."
+  (when-let* ((scope (and (not only) (agent-shell-deck-workspace--scope tab))))
+    (when (<= (agent-shell-deck-workspace--count-tabs scope) 1)
+      (when-let* ((sidebar (agent-shell-deck-workspace--find-sidebar scope)))
+        (kill-buffer sidebar)))
+    (when (<= (agent-shell-deck-workspace--count-tabs) 1)
+      (remove-hook 'tab-bar-tab-pre-close-functions
+                   #'agent-shell-deck-workspace--before-tab-close))
+    ;; Headings in other lists mark projects with a workspace tab.
+    (agent-shell-deck--schedule-update)))
+
+(defun agent-shell-deck-workspace--heading-marker (root)
+  "Return \"[tab]\" if the project at ROOT has a workspace tab in this frame.
+Not shown in that project's own sidebar, which lists nothing else."
+  (when (and root
+             (not agent-shell-deck-dashboard--root)
+             (agent-shell-deck-workspace--tab root))
+    "[tab]"))
+
+(setq agent-shell-deck-dashboard-heading-marker-function
+      #'agent-shell-deck-workspace--heading-marker)
 
 ;;;; Windows
 
@@ -106,9 +142,13 @@ ONLY is non-nil when TAB is the frame's only tab, which is not closed."
               (window-list frame 'no-minibuf (frame-first-window frame))))
 
 (defun agent-shell-deck-workspace--sidebar-window (&optional frame)
-  "Return the window showing the sidebar in FRAME, or nil."
-  (when-let* ((buffer (get-buffer agent-shell-deck-workspace--sidebar-name)))
-    (get-buffer-window buffer frame)))
+  "Return the side window showing a workspace sidebar in FRAME, or nil.
+A sidebar buffer shown in an ordinary window does not count."
+  (seq-find (lambda (w)
+              (and (window-parameter w 'window-side)
+                   (provided-mode-derived-p (buffer-local-value 'major-mode (window-buffer w))
+                                            'agent-shell-deck-workspace-sidebar-mode)))
+            (window-list frame 'no-minibuf)))
 
 (defun agent-shell-deck-workspace--pick-window (buffer alist)
   "Return the main-area window to show BUFFER in, per ALIST, or nil.
@@ -125,26 +165,48 @@ if ALIST has a non-nil `inhibit-same-window' entry."
     (or (car (memq (selected-window) candidates))
         (car (sort candidates (lambda (a b) (> (window-use-time a) (window-use-time b))))))))
 
+(defun agent-shell-deck-workspace--root-of (buffer)
+  "Return the project root of the directory of BUFFER, or nil."
+  (agent-shell-deck-location-root
+   (agent-shell-deck-location (buffer-local-value 'default-directory buffer))))
+
 (defun agent-shell-deck-workspace-display-in-main (buffer alist)
-  "Display BUFFER in the workspace main area; a `display-buffer' action.
-Does nothing unless the workspace tab is current, so a display deferred
-past a tab switch follows the user's usual rules.  When no main-area
-window may be used (all dedicated, or only the selected one while
-`inhibit-same-window' is requested), split one to the right.  ALIST is
-the action alist."
+  "Display BUFFER in a workspace main area; a `display-buffer' action.
+If ALIST has an `agent-shell-deck-tab' entry, first switch to that tab,
+reusing a window that shows BUFFER there.  Use the main area only if
+the current tab is a workspace; otherwise do nothing, so a display
+deferred past a tab switch follows the user's usual rules.  When no
+main-area window may be used (all dedicated, or only the selected one
+while `inhibit-same-window' is requested), split one to the right."
+  (when-let* ((tab (alist-get 'agent-shell-deck-tab alist)))
+    (agent-shell-deck-workspace--select-tab tab)
+    ;; `inhibit-same-window' was about the window selected before.
+    (setq alist (assq-delete-all 'inhibit-same-window (copy-sequence alist))))
   (when (agent-shell-deck-workspace-active-p)
-    (if-let* ((window (agent-shell-deck-workspace--pick-window buffer alist)))
+    (if-let* ((window (or (get-buffer-window buffer)
+                          (agent-shell-deck-workspace--pick-window buffer alist))))
         (display-buffer-use-some-window
          buffer (cons (cons 'some-window (lambda (&rest _) window)) alist))
       (when-let* ((target (car (agent-shell-deck-workspace--main-windows))))
         (display-buffer-in-direction
          buffer (append `((direction . right) (window . ,target)) alist))))))
 
-(defun agent-shell-deck-workspace--display-action ()
-  "Return the main-area display action while the workspace is current."
-  (when (agent-shell-deck-workspace-active-p)
-    '((display-buffer-reuse-window agent-shell-deck-workspace-display-in-main)
-      (reusable-frames . nil))))
+(defun agent-shell-deck-workspace--display-action (buffer)
+  "Return the action for showing session BUFFER in a workspace, or nil.
+If BUFFER's project has a workspace tab in this frame other than the
+current one, the action switches to it.  BUFFER is nil when not known
+yet, as when starting a session: such displays may come later or
+several at once, so they never switch tabs.  Otherwise, the action
+uses the main area while a workspace tab is current."
+  (let* ((root (and buffer (agent-shell-deck-workspace--root-of buffer)))
+         (owner (and root (agent-shell-deck-workspace--tab root))))
+    (cond
+     ((and owner (not (eq (car owner) 'current-tab)))
+      `((agent-shell-deck-workspace-display-in-main)
+        (agent-shell-deck-tab . ,owner)))
+     ((agent-shell-deck-workspace-active-p)
+      '((display-buffer-reuse-window agent-shell-deck-workspace-display-in-main)
+        (reusable-frames . nil))))))
 
 (add-hook 'agent-shell-deck-display-action-functions
           #'agent-shell-deck-workspace--display-action)
@@ -160,45 +222,85 @@ the action alist."
 
 (define-derived-mode agent-shell-deck-workspace-sidebar-mode
   agent-shell-deck-dashboard-mode "Agent-Deck-Sidebar"
-  "Compact session list shown in the agent workspace.
+  "Compact session list shown in an agent workspace.
 \\{agent-shell-deck-workspace-sidebar-mode-map}"
   :group 'agent-shell-deck
   (setq agent-shell-deck-dashboard--compact t))
 
-(defun agent-shell-deck-workspace--sidebar-buffer ()
-  "Return the sidebar buffer, creating it if needed."
-  (or (get-buffer agent-shell-deck-workspace--sidebar-name)
-      (with-current-buffer (get-buffer-create agent-shell-deck-workspace--sidebar-name)
-        (agent-shell-deck-workspace-sidebar-mode)
-        (agent-shell-deck-dashboard--print)
-        (current-buffer))))
+(defun agent-shell-deck-workspace--find-sidebar (scope)
+  "Return the live sidebar buffer for SCOPE, or nil."
+  (seq-find (lambda (buffer)
+              (and (provided-mode-derived-p (buffer-local-value 'major-mode buffer)
+                                            'agent-shell-deck-workspace-sidebar-mode)
+                   (equal (or (buffer-local-value 'agent-shell-deck-dashboard--root buffer)
+                              'all)
+                          scope)))
+            (buffer-list)))
 
-(defun agent-shell-deck-workspace-show-sidebar ()
-  "Show the sidebar in the selected frame and return its window."
+(defun agent-shell-deck-workspace--project-name (root)
+  "Return the display name of the project at ROOT."
+  (or (agent-shell-deck-location-name (agent-shell-deck-location root))
+      (abbreviate-file-name root)))
+
+(defun agent-shell-deck-workspace--sidebar-buffer (&optional scope)
+  "Return the sidebar buffer for SCOPE, by default `all', creating it if needed.
+The sidebar of a project lists its sessions only, and new sessions
+started from it default to the project."
+  (let ((scope (or scope 'all)))
+    (or (agent-shell-deck-workspace--find-sidebar scope)
+        (with-current-buffer
+            (get-buffer-create
+             (if (eq scope 'all)
+                 agent-shell-deck-workspace--sidebar-name
+               (generate-new-buffer-name
+                (format "*Agent Deck Sidebar: %s*"
+                        (agent-shell-deck-workspace--project-name scope)))))
+          (agent-shell-deck-workspace-sidebar-mode)
+          (unless (eq scope 'all)
+            (setq agent-shell-deck-dashboard--root scope
+                  default-directory scope))
+          (agent-shell-deck-dashboard--print)
+          (current-buffer)))))
+
+(defun agent-shell-deck-workspace-show-sidebar (&optional scope)
+  "Show the sidebar for SCOPE in the selected frame and return its window.
+SCOPE defaults to that of the current tab, else `all'."
   ;; Also re-armed here: the hook is dropped with the last workspace tab,
   ;; and a tab can come back (`tab-bar-undo-close-tab') without passing
   ;; through workspace creation.
   (add-hook 'tab-bar-tab-pre-close-functions
             #'agent-shell-deck-workspace--before-tab-close)
-  (or (agent-shell-deck-workspace--sidebar-window)
-      (when-let* ((window (display-buffer-in-side-window
-                           (agent-shell-deck-workspace--sidebar-buffer)
-                           `((side . ,agent-shell-deck-workspace-sidebar-side)
-                             (slot . 0)
-                             (window-width . ,agent-shell-deck-workspace-sidebar-width)
-                             (dedicated . t)
-                             (preserve-size . (t . nil))
-                             (window-parameters . ((no-delete-other-windows . t)))))))
-        ;; Fit the list to the new window right away, not at redisplay.
-        (with-current-buffer (window-buffer window)
-          (agent-shell-deck-dashboard--print))
-        window)))
+  (let* ((buffer (agent-shell-deck-workspace--sidebar-buffer
+                  (or scope (agent-shell-deck-workspace--current-scope) 'all)))
+         (window (agent-shell-deck-workspace--sidebar-window)))
+    (when (and window (not (eq (window-buffer window) buffer)))
+      (delete-window window)
+      (setq window nil))
+    (when-let* ((window (or window
+                            (display-buffer-in-side-window
+                             buffer
+                             `((side . ,agent-shell-deck-workspace-sidebar-side)
+                               (slot . 0)
+                               (window-width . ,agent-shell-deck-workspace-sidebar-width)
+                               (dedicated . t)
+                               (preserve-size . (t . nil))
+                               (window-parameters . ((no-delete-other-windows . t))))))))
+      ;; Fit the list to the window and show current headings right away,
+      ;; not at the next update.
+      (with-current-buffer buffer
+        (agent-shell-deck-dashboard--print))
+      window)))
 
-(defun agent-shell-deck-workspace--initial-buffer ()
-  "Return the buffer to show in the main area of a new workspace.
+(defun agent-shell-deck-workspace--initial-buffer (scope)
+  "Return the buffer to show in the main area of a new workspace for SCOPE.
 The most urgent session needing attention, else the most recently used
 session, else the full dashboard."
-  (let ((sessions (agent-shell-deck-sessions)))
+  (let ((sessions (seq-filter (lambda (s)
+                                (or (eq scope 'all)
+                                    (equal (agent-shell-deck-location-root
+                                            (agent-shell-deck-session-location s))
+                                           scope)))
+                              (agent-shell-deck-sessions))))
     (or (when-let* ((urgent (car (agent-shell-deck-sort-sessions
                                   (seq-filter #'agent-shell-deck-session-attention-p
                                               sessions)))))
@@ -208,41 +310,94 @@ session, else the full dashboard."
 
 ;;;; Commands
 
+(defun agent-shell-deck-workspace--open (scope name)
+  "Switch to the workspace tab for SCOPE, creating it under NAME if needed.
+If it is the current tab already, switch to the most recently used
+other tab instead."
+  (agent-shell-deck--ensure-mode)
+  (let ((tab (agent-shell-deck-workspace--tab scope)))
+    (cond
+     ((and tab (eq (car tab) 'current-tab))
+      (tab-bar-switch-to-recent-tab))
+     (tab
+      (agent-shell-deck-workspace--select-tab tab)
+      (agent-shell-deck-workspace-show-sidebar scope))
+     (t
+      (let ((buffer (agent-shell-deck-workspace--initial-buffer scope)))
+        (tab-bar-new-tab)
+        ;; The new tab may start from a side window (a compilation popup,
+        ;; say), which cannot become the only window.
+        (select-window (or (car (agent-shell-deck-workspace--main-windows))
+                           (user-error "No main window in this frame")))
+        (delete-other-windows)
+        ;; Not `switch-to-buffer': with `switch-to-buffer-obey-display-actions'
+        ;; the user's rules could send the shell to another window.
+        (set-window-buffer (selected-window) buffer)
+        (set-window-dedicated-p (selected-window) nil)
+        (tab-bar-rename-tab name)
+        (agent-shell-deck-workspace--set-scope scope)
+        (agent-shell-deck-workspace-show-sidebar scope)
+        ;; Headings in other lists mark projects with a workspace tab.
+        (agent-shell-deck--schedule-update))))))
+
 ;;;###autoload
 (defun agent-shell-deck-workspace ()
-  "Switch to the agent workspace tab, or back from it.
+  "Switch to the agent workspace tab listing every session, or back from it.
 Creates the tab on first use, with the session sidebar and the most
-urgent session.  When the workspace is current, switch to the most
-recently used other tab."
+urgent session.  When it is current, switch to the most recently used
+other tab."
   (interactive)
-  (agent-shell-deck--ensure-mode)
-  (cond
-   ((agent-shell-deck-workspace-active-p)
-    (tab-bar-switch-to-recent-tab))
-   ((agent-shell-deck-workspace--tab)
-    (tab-bar-switch-to-tab agent-shell-deck-workspace-tab-name)
-    (agent-shell-deck-workspace-show-sidebar))
-   (t
-    (let ((buffer (agent-shell-deck-workspace--initial-buffer)))
-      (tab-bar-new-tab)
-      ;; The new tab may start from a side window (a compilation popup,
-      ;; say), which cannot become the only window.
-      (select-window (or (car (agent-shell-deck-workspace--main-windows))
-                         (user-error "No main window in this frame")))
-      (delete-other-windows)
-      ;; Not `switch-to-buffer': with `switch-to-buffer-obey-display-actions'
-      ;; the user's rules could send the shell to another window.
-      (set-window-buffer (selected-window) buffer)
-      (set-window-dedicated-p (selected-window) nil)
-      (agent-shell-deck-workspace-show-sidebar)
-      (tab-bar-rename-tab agent-shell-deck-workspace-tab-name)))))
+  (agent-shell-deck-workspace--open 'all agent-shell-deck-workspace-tab-name))
+
+(defun agent-shell-deck-workspace--read-project ()
+  "Return the project root for `agent-shell-deck-workspace-project'.
+In a session list, the project at point; elsewhere, read one of the
+projects that have sessions, defaulting to the current one."
+  (if-let* ((group (and agent-shell-deck-session-at-point-function
+                        (agent-shell-deck-dashboard--group-at-point))))
+      (or (car group)
+          (user-error "Sessions outside any project have no project workspace"))
+    (let* ((roots (seq-uniq (delq nil (mapcar (lambda (s)
+                                                (agent-shell-deck-location-root
+                                                 (agent-shell-deck-session-location s)))
+                                              (agent-shell-deck-sessions)))))
+           (choices (mapcar (lambda (root)
+                              (cons (format "%s  %s"
+                                            (agent-shell-deck-workspace--project-name root)
+                                            (abbreviate-file-name root))
+                                    root))
+                            roots))
+           (current (agent-shell-deck-workspace--root-of (current-buffer))))
+      (unless roots
+        (user-error "No agent-shell sessions in any project"))
+      (cdr (assoc (completing-read "Project workspace: " choices nil t nil nil
+                                   (car (rassoc current choices)))
+                  choices)))))
+
+;;;###autoload
+(defun agent-shell-deck-workspace-project (root)
+  "Switch to the workspace tab of the project at ROOT, or back from it.
+Creates the tab on first use, with a sidebar listing the project's
+sessions and its most urgent one.  Its sessions shown through
+agent-shell-deck from any tab then switch to it, though sessions being
+started or restarted are shown where they would be anyway.
+
+Interactively, use the project at point in a session list, or read one."
+  (interactive (list (agent-shell-deck-workspace--read-project)))
+  (let ((root (file-name-as-directory (expand-file-name root))))
+    (agent-shell-deck-workspace--open
+     root (format "%s: %s" agent-shell-deck-workspace-tab-name
+                  (agent-shell-deck-workspace--project-name root)))))
 
 (defun agent-shell-deck-workspace-close ()
-  "Close the workspace tab of the selected frame.
-Agent sessions keep running.  The sidebar buffer is killed with the
-last workspace tab, however that tab is closed."
+  "Close the current workspace tab, or else this frame's main workspace.
+The main workspace is the one listing every session.
+Agent sessions keep running.  A sidebar is killed with the last
+workspace tab for its scope, however that tab is closed."
   (interactive)
-  (let ((tab (or (agent-shell-deck-workspace--tab)
+  (let ((tab (or (and (agent-shell-deck-workspace-active-p)
+                      (assq 'current-tab (funcall tab-bar-tabs-function)))
+                 (agent-shell-deck-workspace--tab 'all)
                  (user-error "No agent workspace in this frame"))))
     (tab-bar-close-tab (1+ (seq-position (funcall tab-bar-tabs-function) tab)))))
 

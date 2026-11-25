@@ -11,12 +11,19 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   heading, `m` and `u` act on the whole project.
 - Folding projects (`TAB`, `S-TAB`) and moving between them (`M-n`,
   `M-p`).
+- Project workspaces (`w`, `agent-shell-deck-workspace-project`): a tab
+  per project with a sidebar listing its sessions; the project's
+  sessions shown from any tab switch to it.
 - Sending a prompt to sessions from the dashboard or sidebar (`s`,
   `agent-shell-deck-send`), queued for agents in a turn.  Idle sessions
   with unsent input at their prompt, and starting ones, are skipped,
   so that input is never merged into the prompt.
 
 ### Changed
+
+- Workspace tabs are recognized by a tab parameter instead of their
+  name, so they can be renamed.  A workspace tab created by 0.1.0 is
+  not recognized; close it and open the workspace again.
 
 - Restart, interrupt, kill, acknowledge, peek (`SPC`) and tile (`T`)
   act on the marked sessions, else on the project of a heading line,

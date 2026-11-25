@@ -598,19 +598,22 @@ custom mode line directly.")
 
 (defvar agent-shell-deck-display-action-functions nil
   "Abnormal hook choosing how agent-shell-deck displays a session.
-Each function is called with no arguments and returns a `display-buffer'
-action or nil.  The first non-nil action is used; if none,
-agent-shell's own `agent-shell-display-action' applies.")
+Each function is called with the shell buffer to show, or nil when the
+buffer is not known yet (a session being started or restarted, whose
+display may come later), and returns a `display-buffer' action or nil.
+The first non-nil action is used; if none, agent-shell's own
+`agent-shell-display-action' applies.")
 
-(defun agent-shell-deck--display-action ()
-  "Return the `display-buffer' action for showing a session, or nil."
-  (run-hook-with-args-until-success 'agent-shell-deck-display-action-functions))
+(defun agent-shell-deck--display-action (&optional buffer)
+  "Return the `display-buffer' action for showing session BUFFER, or nil.
+BUFFER is nil when the session is not known yet."
+  (run-hook-with-args-until-success 'agent-shell-deck-display-action-functions buffer))
 
 (defun agent-shell-deck--display-other-window (buffer)
   "Display BUFFER in a window other than the selected one; return it.
 Uses the action from `agent-shell-deck-display-action-functions', if
 any, with `inhibit-same-window' added."
-  (let ((action (or (agent-shell-deck--display-action) '(nil))))
+  (let ((action (or (agent-shell-deck--display-action buffer) '(nil))))
     (display-buffer buffer (cons (car action)
                                  (cons '(inhibit-same-window . t) (cdr action))))))
 
@@ -763,7 +766,7 @@ The project of the session at point, else the current project root, else
 
 (defun agent-shell-deck--show (buffer)
   "Display shell BUFFER as configured and select its window."
-  (agent-shell-deck-compat-display buffer (agent-shell-deck--display-action)))
+  (agent-shell-deck-compat-display buffer (agent-shell-deck--display-action buffer)))
 
 ;;;###autoload
 (defun agent-shell-deck-visit (buffer)

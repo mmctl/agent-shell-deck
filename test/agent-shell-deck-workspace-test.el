@@ -30,9 +30,22 @@
          (while (> (length (funcall tab-bar-tabs-function)) tab-count)
            (tab-bar-close-tab))
          (unless tab-bar-mode-was (tab-bar-mode -1))
-         (dolist (name (list agent-shell-deck-workspace--sidebar-name
-                             agent-shell-deck-dashboard-buffer-name))
-           (when (get-buffer name) (kill-buffer name)))))))
+         (dolist (buffer (buffer-list))
+           (when (provided-mode-derived-p (buffer-local-value 'major-mode buffer)
+                                          'agent-shell-deck-dashboard-mode)
+             (kill-buffer buffer)))))))
+
+(defun agent-shell-deck-test--tab-name ()
+  "Return the name of the current tab."
+  (alist-get 'name (assq 'current-tab (funcall tab-bar-tabs-function))))
+
+(defmacro agent-shell-deck-test--with-fake-display (&rest body)
+  "Run BODY with sessions displayed through `display-buffer' and selected."
+  (declare (indent 0))
+  `(cl-letf (((symbol-function 'agent-shell-deck-compat-display)
+              (lambda (buffer action)
+                (select-window (display-buffer buffer action)))))
+     ,@body))
 
 (defun agent-shell-deck-test--main-buffers ()
   "Return the buffers shown in the main area, top-left first."
@@ -340,6 +353,165 @@
             (should (eq (key-binding "T") #'agent-shell-deck-workspace-tile))
             (should (eq (key-binding (kbd "RET")) #'agent-shell-deck-visit)))
         (kill-buffer)))))
+
+;;;; Project workspaces
+
+(ert-deftest agent-shell-deck-workspace-test-project-workspace ()
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let ((fleet (agent-shell-deck-test--fleet dir)))
+        (agent-shell-deck-test--event (nth 3 fleet) 'error :message "x")
+        (agent-shell-deck-workspace)
+        (select-window (agent-shell-deck-workspace--sidebar-window))
+        (agent-shell-deck-test--goto "Codex")
+        (should (eq (key-binding "w") #'agent-shell-deck-workspace-project))
+        (call-interactively #'agent-shell-deck-workspace-project)
+        ;; A tab of its own, showing the project's most urgent session,
+        ;; with a sidebar listing that project only.
+        (should (equal (agent-shell-deck-test--tab-name) "Agents: billing-service"))
+        (should (agent-shell-deck-workspace-active-p))
+        (should (equal (agent-shell-deck-test--main-buffers) (list (nth 3 fleet))))
+        (let ((lines (agent-shell-deck-test--visible-lines
+                      (window-buffer (agent-shell-deck-workspace--sidebar-window)))))
+          (should (seq-some (lambda (l) (string-match-p "Codex" l)) lines))
+          (should-not (seq-some (lambda (l) (string-match-p "agent-shell-deck" l)) lines)))
+        ;; New sessions started from it default to the project.
+        (with-current-buffer (window-buffer (agent-shell-deck-workspace--sidebar-window))
+          (goto-char (point-min))
+          (should (equal (agent-shell-deck--default-directory)
+                         (file-name-as-directory (expand-file-name "billing-service" dir)))))
+        ;; The global workspace still lists the project, marked as having
+        ;; its own tab.
+        (agent-shell-deck-workspace)
+        (should (equal (agent-shell-deck-test--tab-name) "Agents"))
+        (should (member "billing-service (2, 1!) [tab]"
+                        (agent-shell-deck-test--visible-lines
+                         (window-buffer (agent-shell-deck-workspace--sidebar-window)))))))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-tab-survives-rename ()
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (let ((root (file-name-as-directory (expand-file-name "billing-service" dir))))
+        (agent-shell-deck-workspace-project root)
+        (tab-bar-rename-tab "billing")
+        (tab-bar-switch-to-recent-tab)
+        (let ((tabs (length (funcall tab-bar-tabs-function))))
+          (agent-shell-deck-workspace-project root)
+          (should (= (length (funcall tab-bar-tabs-function)) tabs))
+          (should (equal (agent-shell-deck-test--tab-name) "billing"))
+          (should (agent-shell-deck-workspace-active-p)))))))
+
+(ert-deftest agent-shell-deck-workspace-test-routes-to-project-tab ()
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let ((fleet (agent-shell-deck-test--fleet dir))
+            (root (file-name-as-directory (expand-file-name "billing-service" dir))))
+        (agent-shell-deck-test--with-fake-display
+          (agent-shell-deck-workspace-project root)
+          (agent-shell-deck-workspace)
+          ;; A session of the split-off project switches to its tab ...
+          (agent-shell-deck-visit (nth 2 fleet))
+          (should (equal (agent-shell-deck-test--tab-name) "Agents: billing-service"))
+          (should (eq (window-buffer) (nth 2 fleet)))
+          (should-not (window-parameter (selected-window) 'window-side))
+          ;; ... from any tab; others go to the current workspace.
+          (agent-shell-deck-visit (nth 0 fleet))
+          (should (equal (agent-shell-deck-test--tab-name) "Agents: billing-service"))
+          (should (eq (window-buffer) (nth 0 fleet)))
+          (tab-bar-new-tab)
+          (agent-shell-deck-visit (nth 3 fleet))
+          (should (equal (agent-shell-deck-test--tab-name) "Agents: billing-service"))
+          (should (eq (window-buffer) (nth 3 fleet))))))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-close-keeps-others ()
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (let ((root (file-name-as-directory (expand-file-name "billing-service" dir))))
+        (agent-shell-deck-workspace)
+        (agent-shell-deck-workspace-project root)
+        (let ((project-sidebar (window-buffer (agent-shell-deck-workspace--sidebar-window))))
+          (agent-shell-deck-workspace-close)
+          (should-not (buffer-live-p project-sidebar))
+          (should (get-buffer agent-shell-deck-workspace--sidebar-name))
+          (should (agent-shell-deck-workspace--tab)))))))
+
+(ert-deftest agent-shell-deck-workspace-test-no-project-has-no-workspace ()
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--shell "loose")
+    (agent-shell-deck-workspace)
+    (select-window (agent-shell-deck-workspace--sidebar-window))
+    (goto-char (point-min))
+    (should-error (call-interactively #'agent-shell-deck-workspace-project)
+                  :type 'user-error)))
+
+(ert-deftest agent-shell-deck-workspace-test-plain-tab-keeps-user-action ()
+  ;; A project workspace elsewhere does not change how other sessions
+  ;; display outside workspaces.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let ((fleet (agent-shell-deck-test--fleet dir))
+            (agent-shell-display-action '((display-buffer-same-window))))
+        (agent-shell-deck-workspace-project
+         (file-name-as-directory (expand-file-name "billing-service" dir)))
+        (tab-bar-new-tab)
+        (delete-other-windows)
+        (agent-shell-deck-visit (nth 0 fleet))
+        (should (= (length (window-list)) 1))
+        (should (eq (window-buffer) (nth 0 fleet)))))))
+
+(ert-deftest agent-shell-deck-workspace-test-unknown-buffer-displays-do-not-switch ()
+  ;; Starts and restarts display shells later or several at once; only
+  ;; showing a known session switches tabs.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let ((fleet (agent-shell-deck-test--fleet dir)))
+        (agent-shell-deck-workspace-project
+         (file-name-as-directory (expand-file-name "billing-service" dir)))
+        (agent-shell-deck-workspace)
+        (let ((display-buffer-overriding-action (agent-shell-deck--display-action)))
+          (display-buffer (nth 2 fleet))
+          (display-buffer (nth 0 fleet)))
+        (should (equal (agent-shell-deck-test--tab-name) "Agents"))))))
+
+(ert-deftest agent-shell-deck-workspace-test-peek-routes ()
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let ((fleet (agent-shell-deck-test--fleet dir)))
+        (agent-shell-deck-workspace-project
+         (file-name-as-directory (expand-file-name "billing-service" dir)))
+        (agent-shell-deck-workspace)
+        (select-window (agent-shell-deck-workspace--sidebar-window))
+        (agent-shell-deck-test--goto "Codex")
+        (agent-shell-deck-workspace-peek)
+        (should (equal (agent-shell-deck-test--tab-name) "Agents: billing-service"))
+        (should (memq (nth 2 fleet) (agent-shell-deck-test--main-buffers)))))))
+
+(ert-deftest agent-shell-deck-workspace-test-sidebar-buffer-in-main-window ()
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (let ((root (file-name-as-directory (expand-file-name "billing-service" dir))))
+        (agent-shell-deck-workspace)
+        (agent-shell-deck-workspace-project root)
+        ;; The list of all sessions, shown in an ordinary window, is not
+        ;; this tab's sidebar.
+        (set-window-buffer (car (agent-shell-deck-workspace--main-windows))
+                           (agent-shell-deck-workspace--sidebar-buffer 'all))
+        (agent-shell-deck-workspace)
+        (agent-shell-deck-workspace-project root)
+        (should (= (length (agent-shell-deck-workspace--main-windows)) 1))
+        (should (window-parameter (agent-shell-deck-workspace--sidebar-window) 'window-side))))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-root-normalized ()
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (agent-shell-deck-workspace-project (expand-file-name "billing-service" dir))
+      (should (seq-some (lambda (l) (string-match-p "Codex" l))
+                        (agent-shell-deck-test--visible-lines
+                         (window-buffer (agent-shell-deck-workspace--sidebar-window))))))))
 
 (provide 'agent-shell-deck-workspace-test)
 ;;; agent-shell-deck-workspace-test.el ends here

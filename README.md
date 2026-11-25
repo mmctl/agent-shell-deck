@@ -15,7 +15,8 @@ you, and gives them a place to live.
   the next session needing you; optional mode-line count and echo-area
   notifications.
 - **Workspace** (optional): a tab-bar tab with a session sidebar and the
-  agents in the main area, one at a time or tiled.
+  agents in the main area, one at a time or tiled; also one tab per
+  project, for running a fleet of agents per project.
 - **Git worktrees** (optional): create a worktree on a new or existing
   branch and start an agent there; remove it when done.
 
@@ -100,6 +101,7 @@ session on the current line.
 | `R` | Restart the agents and resume their conversations (targets; `C-u R`: fresh conversations).  Losing a conversation is confirmed once.  Of several sessions, working ones are skipped and the rest are shown outside the selected window |
 | `i` | Interrupt the working agents (targets; cancels pending permission requests).  Several are confirmed together |
 | `k` | Kill the sessions, after one confirmation (targets) |
+| `w` | Open the workspace of the project at point (see [Project workspaces](#project-workspaces)) |
 | `s` | Send a prompt, read in the minibuffer (targets; several are confirmed) |
 | `a` / `A` | Acknowledge (targets) / all sessions |
 | `m` / `u` | Mark / unmark the session, or on a heading every session of the project |
@@ -214,6 +216,27 @@ Also available: `agent-shell-deck-workspace-close`,
 The workspace is optional.  Dashboard users who never open it get no tab,
 no sidebar and no display changes.
 
+### Project workspaces
+
+`w` on a project heading or session (in the dashboard or sidebar), or
+`M-x agent-shell-deck-workspace-project`, creates (or switches to) a
+workspace for one project: a tab named "Agents: <project>" whose sidebar
+lists that project's sessions only, and in which new sessions default
+to the project.  Run it again to return to the previous tab.
+
+Once a project has a workspace in the frame, showing one of its sessions
+through agent-shell-deck switches to that tab, from any tab: visiting
+from the dashboard or with completion, `j`, peeking.  Sessions being
+started or restarted are shown where they would be anyway (the current
+workspace's main area, or your `agent-shell-display-action`), since
+agent-shell may show them later or several at once.  The workspace listing every session keeps
+listing the project, marked `[tab]`.  Several project workspaces and the
+workspace of all sessions can be open at once; closing one kills only
+its sidebar.
+
+Workspace tabs are recognized by a tab parameter, not by name, so
+renaming them is fine.
+
 ## Git worktrees
 
 `agent-shell-deck-worktree-new` asks for a branch (new, existing local, or
@@ -279,8 +302,13 @@ To place the indicator yourself (for example in a custom mode line), set
   and not supported by the worktree commands.  Bare repositories,
   submodules and `--separate-git-dir` checkouts are not supported by the
   worktree commands.
-- The workspace is recognized by its tab name; renaming the tab detaches
-  it.
+- Moving a workspace tab to another frame (`tab-bar-move-tab-to-frame`,
+  `tab-bar-detach-tab`) loses its sidebar; run the workspace command
+  again to bring it back.  The `[tab]` marker reflects the frame that
+  was selected when the list was last updated.
+- Tab parameters, which mark workspace tabs, are known to survive tab
+  switches, renames and `tab-bar-undo-close-tab` on Emacs 31.1; Emacs
+  30.1 was not tested.
 - Multiple frames and GUI focus handling are not covered by the automated
   tests.
 

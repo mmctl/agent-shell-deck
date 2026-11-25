@@ -609,13 +609,22 @@ The first non-nil action is used; if none, agent-shell's own
 BUFFER is nil when the session is not known yet."
   (run-hook-with-args-until-success 'agent-shell-deck-display-action-functions buffer))
 
-(defun agent-shell-deck--display-other-window (buffer)
+(defun agent-shell-deck--routed-p (action)
+  "Return non-nil if display ACTION sends the session to another tab."
+  (alist-get 'agent-shell-deck-tab (cdr action)))
+
+(defun agent-shell-deck--display-other-window (buffer &optional route)
   "Display BUFFER in a window other than the selected one; return it.
 Uses the action from `agent-shell-deck-display-action-functions', if
-any, with `inhibit-same-window' added."
-  (let ((action (or (agent-shell-deck--display-action buffer) '(nil))))
-    (display-buffer buffer (cons (car action)
-                                 (cons '(inhibit-same-window . t) (cdr action))))))
+any, with `inhibit-same-window' added.  With ROUTE, the action may
+send BUFFER to another tab (see `agent-shell-deck--show'); without, it
+stays in this one, for callers that keep the selected window."
+  (let* ((action (or (agent-shell-deck--display-action (and route buffer)) '(nil)))
+         (action (cons (car action) (cons '(inhibit-same-window . t) (cdr action)))))
+    (if (agent-shell-deck--routed-p action)
+        (let ((display-buffer-overriding-action action))
+          (display-buffer buffer))
+      (display-buffer buffer action))))
 
 ;;;###autoload
 (define-minor-mode agent-shell-deck-mode
@@ -720,6 +729,10 @@ point is used."
         ((agent-shell-deck-compat-shell-for-buffer (current-buffer)))
         (t (agent-shell-deck-read-session prompt))))
 
+(defvar-local agent-shell-deck-project-at-point-function nil
+  "Function returning the project root at point when no session is, or nil.
+Set by buffers that list sessions, for their project headings.")
+
 (defvar-local agent-shell-deck-targets-function nil
   "Function returning the shell buffers a command for several sessions acts on.
 Set by buffers that list sessions, such as the dashboard.  It returns a
@@ -749,8 +762,8 @@ returns; elsewhere the current shell, or one read with PROMPT."
 
 (defun agent-shell-deck--default-directory ()
   "Return a default directory for starting a session.
-The project of the session at point, else the current project root, else
-`default-directory'."
+The project of the session at point, else the project of the heading at
+point, else the current project root, else `default-directory'."
   (or (when-let* ((buffer (agent-shell-deck--session-at-point)))
         (let ((session (agent-shell-deck-session buffer)))
           (or (agent-shell-deck-location-worktree
@@ -758,6 +771,8 @@ The project of the session at point, else the current project root, else
               (agent-shell-deck-location-root
                (agent-shell-deck-session-location session))
               (agent-shell-deck-session-directory session))))
+      (and agent-shell-deck-project-at-point-function
+           (funcall agent-shell-deck-project-at-point-function))
       (when-let* ((project (project-current)))
         (project-root project))
       default-directory))
@@ -765,8 +780,14 @@ The project of the session at point, else the current project root, else
 ;;;; Commands
 
 (defun agent-shell-deck--show (buffer)
-  "Display shell BUFFER as configured and select its window."
-  (agent-shell-deck-compat-display buffer (agent-shell-deck--display-action buffer)))
+  "Display shell BUFFER as configured and select its window.
+An action sending BUFFER to its project's tab overrides the user's
+`display-buffer-alist', which would otherwise keep it in this tab."
+  (let ((action (agent-shell-deck--display-action buffer)))
+    (if (agent-shell-deck--routed-p action)
+        (let ((display-buffer-overriding-action action))
+          (agent-shell-deck-compat-display buffer))
+      (agent-shell-deck-compat-display buffer action))))
 
 ;;;###autoload
 (defun agent-shell-deck-visit (buffer)
@@ -844,11 +865,13 @@ not restarted."
           (agent-shell-deck-compat-restart (car buffers) (cdar ids)))
       (let ((action (or (agent-shell-deck--display-action) '(nil)))
             (restarted 0))
-        (save-selected-window
-          (let ((display-buffer-overriding-action
-                 (cons (car action) (cons '(inhibit-same-window . t) (cdr action)))))
-            (pcase-dolist (`(,buffer . ,id) ids)
-              (let ((name (buffer-name buffer)))
+        (let ((display-buffer-overriding-action
+               (cons (car action) (cons '(inhibit-same-window . t) (cdr action)))))
+          (pcase-dolist (`(,buffer . ,id) ids)
+            (let ((name (buffer-name buffer)))
+              ;; agent-shell selects each restarted shell; restore the
+              ;; selection after each, so the next is not shown over it.
+              (save-selected-window
                 (condition-case err
                     (progn (agent-shell-deck-compat-restart buffer id)
                            (cl-incf restarted))

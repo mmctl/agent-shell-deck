@@ -411,7 +411,9 @@ workspace tab for its scope, however that tab is closed."
 (defun agent-shell-deck-workspace-peek ()
   "Show sessions in the main area, keeping the selected window selected.
 In a session list, show the marked sessions, else the project of a
-heading line, else the session at point; several sessions are tiled."
+heading line, else the session at point; several sessions are tiled.
+Sessions are shown in this tab even if their project has a workspace
+tab, which would take the selection away."
   (interactive)
   (let ((buffers (agent-shell-deck--targets "Show session: ")))
     (if (cdr buffers)
@@ -470,7 +472,10 @@ heading line, else the session at point; elsewhere, read them.
 The main area is replaced; the sidebar, and other side windows with the
 `no-delete-other-windows' parameter, are kept."
   (interactive
-   (list (let ((sessions (agent-shell-deck-sort-sessions (agent-shell-deck-sessions))))
+   (list (let ((sessions (agent-shell-deck-sort-sessions
+                          (if (derived-mode-p 'agent-shell-deck-dashboard-mode)
+                              (agent-shell-deck-dashboard--listed (agent-shell-deck-sessions))
+                            (agent-shell-deck-sessions)))))
            (unless sessions
              (user-error "No agent-shell sessions"))
            (cond

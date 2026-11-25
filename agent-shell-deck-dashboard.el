@@ -106,6 +106,7 @@ a non-nil string is shown after the heading's counts.")
   "D"   #'agent-shell-deck-worktree-remove
   "v"   #'agent-shell-deck-worktree-status
   "s"   #'agent-shell-deck-send
+  "S"   #'agent-shell-deck-dashboard-sort
   "w"   #'agent-shell-deck-workspace-project
   "m"   #'agent-shell-deck-dashboard-mark
   "u"   #'agent-shell-deck-dashboard-unmark
@@ -140,6 +141,8 @@ state glyphs.
   :group 'agent-shell-deck
   (setq-local agent-shell-deck-session-at-point-function #'agent-shell-deck-dashboard--id)
   (setq-local agent-shell-deck-targets-function #'agent-shell-deck-dashboard--targets)
+  (setq-local agent-shell-deck-project-at-point-function
+              (lambda () (car (agent-shell-deck-dashboard--heading-group))))
   (setq-local mode-line-process '(:eval (agent-shell-deck-dashboard--mode-line)))
   (setq-local tabulated-list-padding 1)
   (setq-local tabulated-list-groups #'agent-shell-deck-dashboard--groups)
@@ -200,7 +203,8 @@ instead, which no heading names."
         (title (agent-shell-deck-session-title session)))
     (string-join
      (delq nil (list (when detail
-                       (propertize detail 'face (agent-shell-deck-dashboard--mark-face session)))
+                       (propertize (car (split-string detail "\n"))
+                                   'face (agent-shell-deck-dashboard--mark-face session)))
                      (cond (title (car (split-string title "\n")))
                            ((not (agent-shell-deck-location-root
                                   (agent-shell-deck-session-location session)))
@@ -462,7 +466,12 @@ keeps its session (or line, on a heading) at the same screen line."
          (mapcar (lambda (window)
                    (with-selected-window window
                      (list window
-                           (or (tabulated-list-get-id) (line-number-at-pos))
+                           (or (tabulated-list-get-id)
+                               ;; A heading stands for its project: keep
+                               ;; it, not its line number, under point.
+                               (when-let* ((group (agent-shell-deck-dashboard--heading-group)))
+                                 (cons 'group group))
+                               (line-number-at-pos))
                            (count-screen-lines (window-start) (pos-bol)))))
                  (get-buffer-window-list nil nil t)))
         (sessions (agent-shell-deck-dashboard--listed
@@ -494,15 +503,20 @@ keeps its session (or line, on a heading) at the same screen line."
             (recenter offset)))))))
 
 (defun agent-shell-deck-dashboard--find (row)
-  "Return the position of ROW: a session buffer, or a line number."
+  "Return the position of ROW.
+ROW is a session buffer, (group ROOT) for a project heading, or a line
+number."
   (save-excursion
     (goto-char (point-min))
     (if (integerp row)
         (when (zerop (forward-line (1- row)))
           (point))
-      (let (found)
+      (let ((matches (if (eq (car-safe row) 'group)
+                         (lambda () (equal (agent-shell-deck-dashboard--heading-group) (cdr row)))
+                       (lambda () (eq (tabulated-list-get-id) row))))
+            found)
         (while (and (not found) (not (eobp)))
-          (if (eq (tabulated-list-get-id) row)
+          (if (funcall matches)
               (setq found (point))
             (forward-line 1)))
         found))))
@@ -708,14 +722,25 @@ Enables `agent-shell-deck-mode' so the dashboard stays current."
       (user-error "No session on this line")))
 
 (defun agent-shell-deck-dashboard-visit-other-window ()
-  "Show the session on this line in another window and select it."
+  "Show the session on this line in another window and select it.
+If its project has a workspace tab, that is where it is shown."
   (interactive nil agent-shell-deck-dashboard-mode)
-  (switch-to-buffer-other-window (agent-shell-deck-dashboard--require-id)))
+  (select-window (agent-shell-deck--display-other-window
+                  (agent-shell-deck-dashboard--require-id) t)))
 
 (defun agent-shell-deck-dashboard-display ()
-  "Show the session on this line in another window, keeping point here."
+  "Show the session on this line in another window, keeping point here.
+The session is shown in this tab even if its project has a workspace
+tab, which would take point away."
   (interactive nil agent-shell-deck-dashboard-mode)
   (agent-shell-deck--display-other-window (agent-shell-deck-dashboard--require-id)))
+
+(defun agent-shell-deck-dashboard-sort ()
+  "Sort sessions within their projects by the column at point.
+Like `tabulated-list-sort', then redrawn in the current layout."
+  (interactive nil agent-shell-deck-dashboard-mode)
+  (call-interactively #'tabulated-list-sort)
+  (agent-shell-deck-dashboard--print))
 
 (provide 'agent-shell-deck-dashboard)
 ;;; agent-shell-deck-dashboard.el ends here

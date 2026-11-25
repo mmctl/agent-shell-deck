@@ -95,12 +95,12 @@ session on the current line.
 | Key | Command |
 |---|---|
 | `RET` | Visit the session |
-| `o` / `C-o` | Show it in another window, selecting it / keeping point here |
+| `o` / `C-o` | Show it in another window, selecting it (in its project's workspace tab, if it has one) / keeping point here (in this tab) |
 | `c` / `C` | New session / resume an earlier session, in the project at point |
 | `r` | Rename |
 | `R` | Restart the agents and resume their conversations (targets; `C-u R`: fresh conversations).  Losing a conversation is confirmed once.  Of several sessions, working ones are skipped and the rest are shown outside the selected window |
 | `i` | Interrupt the working agents (targets; cancels pending permission requests).  Several are confirmed together |
-| `k` | Kill the sessions, after one confirmation (targets) |
+| `k` | Kill the sessions, after one confirmation (targets); agent-shell asks again for a session with queued prompts |
 | `w` | Open the workspace of the project at point (see [Project workspaces](#project-workspaces)) |
 | `s` | Send a prompt, read in the minibuffer (targets; several are confirmed) |
 | `a` / `A` | Acknowledge (targets) / all sessions |
@@ -113,18 +113,20 @@ session on the current line.
 | `W` / `D` | Create a worktree with a new agent / remove the worktree at point |
 | `v` | Magit (or `vc-dir`) for the session's checkout |
 | `g` | Refresh |
-| `S` | Sort by column (from `tabulated-list-mode`) |
+| `S` | Sort by the column at point, within each project |
 
 **Sending prompts.**  `s` sends the prompt without showing the shells.
 An agent in the middle of a turn gets it the way your
 `agent-shell-busy-submit-default-function` says: by default it is
 queued and sent when the turn ends (or steered into the turn, if you
 chose that); text typed at its prompt is left alone.  A session is
-skipped if its agent has exited or is still starting, or if it is idle
-with text typed but not sent at its prompt, because agent-shell would
-send that text along.  The echo area reports what was sent, queued,
-steered and skipped, and why.  Earlier prompts are in the minibuffer
-history.
+skipped if its agent has exited or has no session yet (still
+starting), or if it is idle with text typed but not sent at its prompt,
+because agent-shell would send that text along.  The echo area reports
+what was sent, queued, steered and skipped, and why.  Earlier prompts
+are in the minibuffer history.  A prompt sent this way is new input, so
+it clears the `review` and `failed` marks of the sessions it reaches
+(acknowledgement rule 3 below).
 
 Marked sessions carry a `>` and stay marked across updates and folding;
 the mode line shows how many are marked.  A restarted session is a new
@@ -197,7 +199,7 @@ While the workspace tab is current, sessions opened through
 agent-shell-deck (the sidebar, the dashboard, `agent-shell-deck-next`, new
 sessions and worktrees) appear in the main area.  Nothing else changes:
 files, compilation buffers and Magit display according to your usual
-rules, and other tabs are not affected.  The sidebar is a side window
+rules.  Other tabs are only affected by project workspaces, below.  The sidebar is a side window
 with the `no-delete-other-windows` parameter, so `delete-other-windows`
 (and Magit's full-frame display, which uses it) leaves it in place; only
 the `delete-other-windows` case is covered by tests.
@@ -225,11 +227,13 @@ lists that project's sessions only, and in which new sessions default
 to the project.  Run it again to return to the previous tab.
 
 Once a project has a workspace in the frame, showing one of its sessions
-through agent-shell-deck switches to that tab, from any tab: visiting
-from the dashboard or with completion, `j`, peeking.  Sessions being
-started or restarted are shown where they would be anyway (the current
-workspace's main area, or your `agent-shell-display-action`), since
-agent-shell may show them later or several at once.  The workspace listing every session keeps
+through agent-shell-deck switches to that tab, from any tab: `RET` and
+`o` in a list, visiting with completion, `j`.  This takes precedence
+over your `display-buffer-alist`.  Peeking (`C-o`, `SPC`) keeps the
+list selected, so it shows the session in the current tab.  Sessions
+being started or restarted are shown where they would be anyway (the
+current workspace's main area, or your `agent-shell-display-action`),
+since agent-shell may show them later or several at once.  The workspace listing every session keeps
 listing the project, marked `[tab]`.  Several project workspaces and the
 workspace of all sessions can be open at once; closing one kills only
 its sidebar.
@@ -297,7 +301,8 @@ To place the indicator yourself (for example in a custom mode line), set
   `docs/architecture.md`).  If upstream changes them, those features
   degrade to empty columns rather than errors.  The check for unsent
   input before sending a prompt also uses an internal; if it stops
-  working, `s` sends nothing and says why.
+  working, `s` sends nothing to idle sessions and says why (busy ones,
+  whose prompt is not touched, still get it queued).
 - Remote (TRAMP) directories: listed, but not inspected for Git state,
   and not supported by the worktree commands.  Bare repositories,
   submodules and `--separate-git-dir` checkouts are not supported by the

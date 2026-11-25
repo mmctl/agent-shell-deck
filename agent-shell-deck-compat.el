@@ -250,7 +250,7 @@ alone; return `queued', `steered', or `handed' for a function other than
 agent-shell's two.  Otherwise submit TEXT now and return `sent'.
 
 Signal a `user-error' giving the reason when TEXT cannot be sent safely:
-the agent is still starting (agent-shell would hold TEXT and later
+the agent has no session yet (agent-shell would hold TEXT and later
 submit it after anything typed meanwhile), or input is typed but not
 sent at the prompt (agent-shell would submit it along), or that cannot
 be checked.  The check and the submission run without yielding."
@@ -263,8 +263,7 @@ be checked.  The check and the submission run without yielding."
             ('agent-shell-busy-submit-queue 'queued)
             ('agent-shell-busy-submit-steer (if steering 'steered 'queued))
             (_ 'handed)))
-      (unless (or (agent-shell-session-id :shell-buffer buffer)
-                  (eq agent-shell-session-strategy 'new-deferred))
+      (unless (agent-shell-session-id :shell-buffer buffer)
         (user-error "Agent still starting"))
       (pcase (agent-shell-deck-compat-draft buffer)
         ('unknown (user-error "Cannot check for unsent input (agent-shell changed)"))

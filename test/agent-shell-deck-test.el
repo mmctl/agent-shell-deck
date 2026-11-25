@@ -1224,6 +1224,41 @@ and :send-error makes it signal that reason instead."
   (agent-shell-deck-test--with-fleet-dashboard
     (should (eq (key-binding "s") #'agent-shell-deck-send))))
 
+(ert-deftest agent-shell-deck-test-heading-stays-under-point ()
+  ;; Point on a heading means its project; an update must not move it to
+  ;; a session line, where commands would hit one session elsewhere.
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--goto "billing-service (")
+    (let ((new (agent-shell-deck-test--shell "Claude Agent @ agent-shell-deck<3>")))
+      (with-current-buffer new
+        (setq default-directory (buffer-local-value 'default-directory (nth 0 fleet))))
+      (agent-shell-deck-dashboard--print)
+      (should (string-prefix-p "billing-service (" (agent-shell-deck-test--visible-line)))
+      (kill-buffer new)
+      (kill-buffer (nth 0 fleet))
+      (agent-shell-deck-dashboard--print)
+      (should (string-prefix-p "billing-service (" (agent-shell-deck-test--visible-line))))))
+
+(ert-deftest agent-shell-deck-test-multi-line-detail-one-row ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--event (nth 2 fleet) 'error :message "Overloaded 529\n{\"type\": \"error\"}")
+    (agent-shell-deck-dashboard--print)
+    (should (= (length (agent-shell-deck-test--visible-lines (current-buffer))) 6))))
+
+(ert-deftest agent-shell-deck-test-new-session-defaults-to-heading-project ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--goto "billing-service (")
+    (should (equal (agent-shell-deck--default-directory)
+                   (file-name-as-directory (expand-file-name "billing-service" dir))))))
+
+(ert-deftest agent-shell-deck-test-sort-keeps-compact-header-off ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--render dashboard 40)
+    (agent-shell-deck-test--goto "Codex")
+    (search-forward "Codex")
+    (call-interactively (key-binding "S"))
+    (should-not header-line-format)))
+
 (ert-deftest agent-shell-deck-test-since-column ()
   (should (equal (agent-shell-deck-dashboard--since nil) ""))
   (should (string-match-p "\\`[0-9][0-9]:[0-9][0-9]\\'"

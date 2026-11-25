@@ -348,11 +348,13 @@ Submitting displays the shell; a shell being looked at is not marked."
       (delete-directory directory t))))
 
 (ert-deftest agent-shell-deck-integration-send-fails-closed ()
-  ;; Without a way to see a draft, nothing is sent.
+  ;; If agent-shell no longer has the private draft accessor, nothing is
+  ;; sent to an idle shell: it could hold a draft.
   (agent-shell-deck-test--with-shell shell
     (let ((prompts (agent-shell-deck-test--record-prompts shell))
           (messages nil))
-      (cl-letf (((symbol-function 'agent-shell-deck-compat-draft) (lambda (_) 'unknown))
+      (agent-shell-deck-test--type shell "half typed")
+      (cl-letf (((symbol-function 'agent-shell--prompt-input) nil)
                 ((symbol-function 'message)
                  (lambda (format &rest args)
                    (push (apply #'format-message format args) messages))))
@@ -360,6 +362,28 @@ Submitting displays the shell; a shell being looked at is not marked."
       (accept-process-output nil 0.2)
       (should-not (funcall prompts))
       (should (string-match-p "Cannot check for unsent input" (car messages))))))
+
+(ert-deftest agent-shell-deck-integration-bulk-restart-keeps-window ()
+  (agent-shell-deck-test--with-shell first
+    (let* ((second (agent-shell-deck-compat-start
+                    :directory (buffer-local-value 'default-directory first)
+                    :config (agent-shell-deck-test--mock-config)))
+           (dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+      (unwind-protect
+          (progn
+            (switch-to-buffer dashboard)
+            (agent-shell-deck-test--wait
+             (lambda () (eq (agent-shell-deck-test--state second) 'ready)))
+            (let ((names (list (buffer-name first) (buffer-name second))))
+              (agent-shell-deck-reload (list first second))
+              (should (eq (window-buffer) dashboard))
+              (setq first (get-buffer (car names)))
+              (setq second (get-buffer (cadr names)))))
+        (dolist (shell (list second))
+          (when (buffer-live-p shell)
+            (let ((kill-buffer-query-functions nil))
+              (kill-buffer shell))))
+        (kill-buffer dashboard)))))
 
 (provide 'agent-shell-deck-integration-test)
 ;;; agent-shell-deck-integration-test.el ends here

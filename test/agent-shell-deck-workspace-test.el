@@ -43,7 +43,7 @@
   "Run BODY with sessions displayed through `display-buffer' and selected."
   (declare (indent 0))
   `(cl-letf (((symbol-function 'agent-shell-deck-compat-display)
-              (lambda (buffer action)
+              (lambda (buffer &optional action)
                 (select-window (display-buffer buffer action)))))
      ,@body))
 
@@ -475,7 +475,9 @@
           (display-buffer (nth 0 fleet)))
         (should (equal (agent-shell-deck-test--tab-name) "Agents"))))))
 
-(ert-deftest agent-shell-deck-workspace-test-peek-routes ()
+(ert-deftest agent-shell-deck-workspace-test-peek-stays-o-routes ()
+  ;; Peeking keeps the list selected, so it shows the session here; `o'
+  ;; goes to it, so it switches to the project's tab.
   (agent-shell-deck-test--with-workspace
     (agent-shell-deck-test--with-dir dir
       (let ((fleet (agent-shell-deck-test--fleet dir)))
@@ -485,8 +487,40 @@
         (select-window (agent-shell-deck-workspace--sidebar-window))
         (agent-shell-deck-test--goto "Codex")
         (agent-shell-deck-workspace-peek)
+        (should (equal (agent-shell-deck-test--tab-name) "Agents"))
+        (should (equal (buffer-name) agent-shell-deck-workspace--sidebar-name))
+        (should (memq (nth 2 fleet) (agent-shell-deck-test--main-buffers)))
+        (agent-shell-deck-dashboard-display)
+        (should (equal (agent-shell-deck-test--tab-name) "Agents"))
+        (should (equal (buffer-name) agent-shell-deck-workspace--sidebar-name))
+        (agent-shell-deck-dashboard-visit-other-window)
         (should (equal (agent-shell-deck-test--tab-name) "Agents: billing-service"))
-        (should (memq (nth 2 fleet) (agent-shell-deck-test--main-buffers)))))))
+        (should (eq (window-buffer) (nth 2 fleet)))))))
+
+(ert-deftest agent-shell-deck-workspace-test-routing-beats-user-rules ()
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let ((fleet (agent-shell-deck-test--fleet dir))
+            (display-buffer-alist
+             `((,(regexp-quote "Agent @") (display-buffer-in-direction)
+                (direction . right) (dedicated . agent)))))
+        (agent-shell-deck-workspace-project
+         (file-name-as-directory (expand-file-name "billing-service" dir)))
+        (agent-shell-deck-workspace)
+        (agent-shell-deck-visit (nth 2 fleet))
+        (should (equal (agent-shell-deck-test--tab-name) "Agents: billing-service"))))))
+
+(ert-deftest agent-shell-deck-workspace-test-urgent-tiles-in-project ()
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let ((fleet (agent-shell-deck-test--fleet dir)))
+        (agent-shell-deck-workspace-project
+         (file-name-as-directory (expand-file-name "billing-service" dir)))
+        (select-window (agent-shell-deck-workspace--sidebar-window))
+        (let ((current-prefix-arg 2))
+          (call-interactively #'agent-shell-deck-workspace-tile))
+        (should (equal (sort (agent-shell-deck-test--main-buffers) :key #'buffer-name)
+                       (sort (list (nth 2 fleet) (nth 3 fleet)) :key #'buffer-name)))))))
 
 (ert-deftest agent-shell-deck-workspace-test-sidebar-buffer-in-main-window ()
   (agent-shell-deck-test--with-workspace

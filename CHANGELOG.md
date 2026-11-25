@@ -46,6 +46,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The linked-worktree marker `⑂` precedes the branch name, so it
   survives truncation.
 
+### Fixed
+
+- A failure reason spanning several lines no longer splits its row; its
+  first line is shown.
+
 ## [0.1.0] - 2026-11-17
 
 ### Added

@@ -27,7 +27,7 @@
 ;; this file.  The rest of the package never touches agent-shell symbols,
 ;; so an upstream change is absorbed here.
 ;;
-;; Private upstream definitions are used in exactly five places, each
+;; Private upstream definitions are used in exactly six places, each
 ;; marked "PRIVATE" below and explained in docs/architecture.md:
 ;;
 ;; - `agent-shell--state' as the argument `agent-shell-get-model-name'
@@ -35,11 +35,13 @@
 ;; - the session title stored in that state;
 ;; - the agent process stored in that state's ACP client;
 ;; - `agent-shell-viewport--shell-buffer', to map a viewport to its shell;
-;; - `agent-shell--version', for the load-time version check.
+;; - `agent-shell--version', for the load-time version check;
+;; - `agent-shell--prompt-input', to see unsent input before sending.
 ;;
 ;; Those uses fail soft: a structural change upstream yields nil, which
 ;; the UI shows as an empty column or an unacknowledged session, rather
-;; than an error.
+;; than an error.  The exception is the unsent-input check, which fails
+;; closed: without it, nothing is sent.
 
 ;;; Code:
 
@@ -227,6 +229,48 @@ directory; agent-shell asks first if the agent is busy."
   "Rename shell BUFFER to NAME, uniquified if taken.
 Goes through shell-maker so the shell keeps the name across restarts."
   (shell-maker-set-buffer-name buffer name))
+
+(defun agent-shell-deck-compat-draft (buffer)
+  "Return the text typed but not submitted at the prompt of shell BUFFER.
+Return nil if there is none, and `unknown' if it cannot be read.
+PRIVATE: no public accessor exists, and `agent-shell-insert' submits
+that text together with what it inserts."
+  (if (fboundp 'agent-shell--prompt-input)
+      (condition-case nil
+          (with-current-buffer buffer
+            (agent-shell--prompt-input))
+        (error 'unknown))
+    'unknown))
+
+(defun agent-shell-deck-compat-send (buffer text)
+  "Send TEXT as a prompt to shell BUFFER without displaying it.
+If the agent is in a turn, TEXT goes to
+`agent-shell-busy-submit-default-function', which leaves the prompt
+alone; return `queued', `steered', or `handed' for a function other than
+agent-shell's two.  Otherwise submit TEXT now and return `sent'.
+
+Signal a `user-error' giving the reason when TEXT cannot be sent safely:
+the agent is still starting (agent-shell would hold TEXT and later
+submit it after anything typed meanwhile), or input is typed but not
+sent at the prompt (agent-shell would submit it along), or that cannot
+be checked.  The check and the submission run without yielding."
+  (with-current-buffer buffer
+    (if (shell-maker-busy)
+        (let ((function agent-shell-busy-submit-default-function)
+              (steering (agent-shell-steering-supported-p)))
+          (funcall function text)
+          (pcase function
+            ('agent-shell-busy-submit-queue 'queued)
+            ('agent-shell-busy-submit-steer (if steering 'steered 'queued))
+            (_ 'handed)))
+      (unless (or (agent-shell-session-id :shell-buffer buffer)
+                  (eq agent-shell-session-strategy 'new-deferred))
+        (user-error "Agent still starting"))
+      (pcase (agent-shell-deck-compat-draft buffer)
+        ('unknown (user-error "Cannot check for unsent input (agent-shell changed)"))
+        ('nil (agent-shell-insert :text text :submit t :no-focus t :shell-buffer buffer)
+              'sent)
+        (_ (user-error "Unsent input at its prompt"))))))
 
 (defun agent-shell-deck-compat-select-config (prompt)
   "Read an agent configuration with PROMPT."

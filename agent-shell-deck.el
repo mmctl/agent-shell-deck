@@ -923,6 +923,81 @@ the sessions `agent-shell-deck--targets' chooses."
                           (agent-shell-deck-compat-buffers))))
     (message "Acknowledged %d session%s" count (if (= count 1) "" "s"))))
 
+;;;; Sending prompts
+
+(defvar agent-shell-deck-send-history nil
+  "Prompts sent with `agent-shell-deck-send'.")
+
+(defconst agent-shell-deck--send-outcomes
+  '((sent "sent to" "session")
+    (queued "queued for" "session")
+    (steered "steered into" "turn")
+    (handed "handed mid-turn to" "session"))
+  "How `agent-shell-deck-send' reports each outcome: verb and noun.")
+
+(defun agent-shell-deck--send-report (several outcomes skipped)
+  "Return the outcome of sending as one line.
+SEVERAL is non-nil if there were several targets.  OUTCOMES is a list of
+\(BUFFER . OUTCOME), SKIPPED of (NAME . REASON)."
+  (let* ((parts
+          (append
+           (seq-keep
+            (pcase-lambda (`(,outcome ,verb ,noun))
+              (when-let* ((buffers (mapcar #'car (seq-filter (lambda (o) (eq (cdr o) outcome))
+                                                             outcomes))))
+                (if several
+                    (format "%s %d %s%s" verb (length buffers) noun
+                            (if (cdr buffers) "s" ""))
+                  (format "%s %s" verb (buffer-name (car buffers))))))
+            agent-shell-deck--send-outcomes)
+           (when skipped
+             (list (format "skipped %d: %s" (length skipped)
+                           (mapconcat (pcase-lambda (`(,name . ,why)) (format "%s: %s" name why))
+                                      skipped ", "))))))
+         (report (string-join (if outcomes parts (cons "nothing sent" parts)) "; ")))
+    (concat (upcase (substring report 0 1)) (substring report 1))))
+
+(defun agent-shell-deck-send (buffers prompt)
+  "Send PROMPT to the agents of sessions BUFFERS, without showing them.
+An agent in a turn gets PROMPT as `agent-shell-busy-submit-default-function'
+decides, by default queued until the turn ends.  Sessions are skipped
+if their agent exited or is still starting, or if they are idle with
+input typed but not sent at their prompt, which agent-shell would send
+along.  Sending to several sessions is confirmed first.  A summary
+names the sessions skipped and why.
+
+Interactively, act on the sessions `agent-shell-deck--targets' chooses
+and read PROMPT in the minibuffer."
+  (interactive
+   (let ((buffers (agent-shell-deck--targets "Send to session: ")))
+     (list buffers
+           (read-string (format "Send to %s: "
+                                (if (cdr buffers)
+                                    (format "%d sessions" (length buffers))
+                                  (buffer-name (car buffers))))
+                        nil 'agent-shell-deck-send-history))))
+  (when (string-blank-p prompt)
+    (user-error "No prompt given"))
+  ;; Named now: a session killed while confirming has no name after.
+  (let ((names (mapcar (lambda (b) (cons b (buffer-name b))) buffers))
+        outcomes skipped)
+    (when (and (cdr buffers)
+               (not (y-or-n-p (format "Send to %s? " (agent-shell-deck--describe buffers)))))
+      (user-error "Cancelled"))
+    (dolist (buffer buffers)
+      (let ((name (alist-get buffer names)))
+        (cond
+         ((not (buffer-live-p buffer))
+          (push (cons name "Session killed") skipped))
+         ((eq (agent-shell-deck--status buffer) 'exited)
+          (push (cons name "Agent exited") skipped))
+         (t
+          (condition-case err
+              (push (cons buffer (agent-shell-deck-compat-send buffer prompt)) outcomes)
+            (error (push (cons name (error-message-string err)) skipped)))))))
+    (message "%s" (agent-shell-deck--send-report
+                   (cdr buffers) (nreverse outcomes) (nreverse skipped)))))
+
 ;;;###autoload
 (defun agent-shell-deck-next ()
   "Visit the next session that needs attention.

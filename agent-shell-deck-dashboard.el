@@ -97,6 +97,7 @@ workspace sidebar.  Other dashboards use it in narrow windows.")
   "W"   #'agent-shell-deck-worktree-new
   "D"   #'agent-shell-deck-worktree-remove
   "v"   #'agent-shell-deck-worktree-status
+  "s"   #'agent-shell-deck-send
   "m"   #'agent-shell-deck-dashboard-mark
   "u"   #'agent-shell-deck-dashboard-unmark
   "U"   #'agent-shell-deck-dashboard-unmark-all

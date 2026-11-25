@@ -100,6 +100,7 @@ session on the current line.
 | `R` | Restart the agents and resume their conversations (targets; `C-u R`: fresh conversations).  Losing a conversation is confirmed once.  Of several sessions, working ones are skipped and the rest are shown outside the selected window |
 | `i` | Interrupt the working agents (targets; cancels pending permission requests).  Several are confirmed together |
 | `k` | Kill the sessions, after one confirmation (targets) |
+| `s` | Send a prompt, read in the minibuffer (targets; several are confirmed) |
 | `a` / `A` | Acknowledge (targets) / all sessions |
 | `m` / `u` | Mark / unmark the session, or on a heading every session of the project |
 | `U` | Unmark all |
@@ -111,6 +112,17 @@ session on the current line.
 | `v` | Magit (or `vc-dir`) for the session's checkout |
 | `g` | Refresh |
 | `S` | Sort by column (from `tabulated-list-mode`) |
+
+**Sending prompts.**  `s` sends the prompt without showing the shells.
+An agent in the middle of a turn gets it the way your
+`agent-shell-busy-submit-default-function` says: by default it is
+queued and sent when the turn ends (or steered into the turn, if you
+chose that); text typed at its prompt is left alone.  A session is
+skipped if its agent has exited or is still starting, or if it is idle
+with text typed but not sent at its prompt, because agent-shell would
+send that text along.  The echo area reports what was sent, queued,
+steered and skipped, and why.  Earlier prompts are in the minibuffer
+history.
 
 Marked sessions carry a `>` and stay marked across updates and folding;
 the mode line shows how many are marked.  A restarted session is a new
@@ -260,7 +272,9 @@ To place the indicator yourself (for example in a custom mode line), set
 - The model and title columns, process-exit detection and viewport
   acknowledgement use agent-shell internals (documented in
   `docs/architecture.md`).  If upstream changes them, those features
-  degrade to empty columns rather than errors.
+  degrade to empty columns rather than errors.  The check for unsent
+  input before sending a prompt also uses an internal; if it stops
+  working, `s` sends nothing and says why.
 - Remote (TRAMP) directories: listed, but not inspected for Git state,
   and not supported by the worktree commands.  Bare repositories,
   submodules and `--separate-git-dir` checkouts are not supported by the

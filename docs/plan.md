@@ -125,6 +125,6 @@ above.
 
 - [x] Phase 5 (layout)
 - [x] Phase 6 (marks and group operations)
-- [ ] Phase 7 (send prompts)
+- [x] Phase 7 (send prompts)
 - [ ] Phase 8 (per-project workspaces)
 - [ ] Phase 9 (docs and review)

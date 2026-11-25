@@ -8,20 +8,26 @@ selects the behavior:
   "fail"        answer the prompt with a JSON-RPC error
   "exit"        exit immediately without answering
   "slow"        end the turn only when the client cancels it
+  "delay"       end the turn by itself after half a second
   "refuse"      end the turn with stop reason "refusal"
   anything else stream one chunk and end the turn
 """
 
 import json
 import sys
+import threading
 
 SESSION_ID = "mock-session-1"
 state = {"prompt_id": None, "permission_id": None, "next_id": 1000}
 
 
+# The "delay" timer thread writes too.
+output_lock = threading.Lock()
+
 def send(obj):
-    sys.stdout.write(json.dumps(obj) + "\n")
-    sys.stdout.flush()
+    with output_lock:
+        sys.stdout.write(json.dumps(obj) + "\n")
+        sys.stdout.flush()
 
 
 def respond(request_id, result=None, error=None):
@@ -73,6 +79,9 @@ def handle_prompt(request_id, params):
         sys.exit(3)
     elif text == "slow":
         chunk("working")
+    elif text == "delay":
+        chunk("working")
+        threading.Timer(0.5, end_turn).start()
     elif text == "refuse":
         end_turn("refusal")
     else:

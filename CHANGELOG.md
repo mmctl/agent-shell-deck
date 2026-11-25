@@ -11,6 +11,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   heading, `m` and `u` act on the whole project.
 - Folding projects (`TAB`, `S-TAB`) and moving between them (`M-n`,
   `M-p`).
+- Sending a prompt to sessions from the dashboard or sidebar (`s`,
+  `agent-shell-deck-send`), queued for agents in a turn.  Idle sessions
+  with unsent input at their prompt, and starting ones, are skipped,
+  so that input is never merged into the prompt.
 
 ### Changed
 

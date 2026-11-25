@@ -1152,6 +1152,78 @@ billing-service; the dashboard is selected, 100 columns wide."
     (kill-buffer (nth 2 fleet))
     (should-not (agent-shell-deck-dashboard--mode-line))))
 
+;;;; Sending prompts
+
+(defmacro agent-shell-deck-test--with-sending (&rest body)
+  "Run BODY with sending faked; `sent' collects (BUFFER . TEXT).
+A fake shell's :send-result is what sending returns (default `sent'),
+and :send-error makes it signal that reason instead."
+  (declare (indent 0))
+  `(let ((sent nil)
+         (messages nil))
+     (cl-letf (((symbol-function 'agent-shell-deck-compat-send)
+                (lambda (b text)
+                  (when-let* ((err (agent-shell-deck-test--get b :send-error)))
+                    (user-error "%s" err))
+                  (push (cons b text) sent)
+                  (or (agent-shell-deck-test--get b :send-result) 'sent)))
+               ((symbol-function 'message)
+                (lambda (format &rest args)
+                  (push (apply #'format-message format args) messages))))
+       ,@body)))
+
+(ert-deftest agent-shell-deck-test-send-one ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--with-sending
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (error "Asked"))))
+          (agent-shell-deck-send (list shell) "hello"))
+        (should (equal sent (list (cons shell "hello"))))
+        (should (equal (car messages) "Sent to s"))))))
+
+(ert-deftest agent-shell-deck-test-send-several ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--put (nth 0 fleet) :send-result 'queued)
+    (agent-shell-deck-test--put (nth 1 fleet) :send-result 'steered)
+    (agent-shell-deck-test--put (nth 2 fleet) :process 'dead)
+    (agent-shell-deck-test--put (nth 3 fleet) :send-error "Unsent input at its prompt")
+    (cl-letf (((symbol-function 'process-live-p) (lambda (p) (not (eq p 'dead)))))
+      (agent-shell-deck-test--with-sending
+        (let ((prompts nil))
+          (cl-letf (((symbol-function 'y-or-n-p) (lambda (p) (push p prompts) nil)))
+            (should-error (agent-shell-deck-send fleet "hello") :type 'user-error))
+          (should (= (length prompts) 1))
+          (should (string-match-p "Send to 4 agent sessions" (car prompts)))
+          (should-not sent))
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) t)))
+          (agent-shell-deck-send fleet "hello"))
+        (should (equal (mapcar #'car sent) (list (nth 1 fleet) (nth 0 fleet))))
+        (should (equal (car messages)
+                       (concat "Queued for 1 session; steered into 1 turn; skipped 2: "
+                               "Codex Agent @ billing-service: Agent exited, "
+                               "Claude Agent @ billing-service: Unsent input at its prompt")))))))
+
+(ert-deftest agent-shell-deck-test-send-killed-while-confirming ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--with-sending
+      (cl-letf (((symbol-function 'y-or-n-p)
+                 (lambda (_) (kill-buffer (nth 0 fleet)) t)))
+        (agent-shell-deck-send (list (nth 0 fleet) (nth 1 fleet)) "hello"))
+      (should (equal (mapcar #'car sent) (list (nth 1 fleet))))
+      (should (string-match-p "\\`Sent to 1 session; skipped 1: Claude Agent @ agent-shell-deck: Session killed\\'"
+                              (car messages))))))
+
+(ert-deftest agent-shell-deck-test-send-empty-prompt ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--with-sending
+        (should-error (agent-shell-deck-send (list shell) "  \n") :type 'user-error)
+        (should-not sent)))))
+
+(ert-deftest agent-shell-deck-test-send-key ()
+  (agent-shell-deck-test--with-fleet-dashboard
+    (should (eq (key-binding "s") #'agent-shell-deck-send))))
+
 (ert-deftest agent-shell-deck-test-since-column ()
   (should (equal (agent-shell-deck-dashboard--since nil) ""))
   (should (string-match-p "\\`[0-9][0-9]:[0-9][0-9]\\'"

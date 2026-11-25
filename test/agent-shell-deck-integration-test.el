@@ -242,5 +242,124 @@ Submitting displays the shell; a shell being looked at is not marked."
       (agent-shell-deck-mode -1)
       (delete-directory directory t))))
 
+;;;; Sending prompts
+
+(defun agent-shell-deck-test--record-prompts (shell)
+  "Return a function returning the prompts SHELL has submitted so far."
+  (let ((prompts nil))
+    (agent-shell-subscribe-to
+     :shell-buffer shell :event 'input-submitted
+     :on-event (lambda (event)
+                 (push (map-nested-elt event '(:data :prompt)) prompts)))
+    (lambda () (reverse prompts))))
+
+(defun agent-shell-deck-test--type (shell text)
+  "Type TEXT at the prompt of SHELL without submitting it."
+  (with-current-buffer shell
+    (goto-char (point-max))
+    (insert text)))
+
+(ert-deftest agent-shell-deck-integration-insert-merges-drafts ()
+  ;; Why sending checks for drafts: agent-shell's own insertion submits
+  ;; whatever is typed at the prompt together with the new text.
+  (agent-shell-deck-test--with-shell shell
+    (let ((prompts (agent-shell-deck-test--record-prompts shell)))
+      (agent-shell-deck-test--type shell "half typed")
+      (agent-shell-insert :text "hello" :submit t :no-focus t :shell-buffer shell)
+      (agent-shell-deck-test--wait (lambda () (funcall prompts)))
+      (should (string-match-p "half typed" (car (funcall prompts)))))))
+
+(ert-deftest agent-shell-deck-integration-send-skips-draft ()
+  (agent-shell-deck-test--with-shell shell
+    (let ((prompts (agent-shell-deck-test--record-prompts shell)))
+      (agent-shell-deck-test--type shell "half typed")
+      (agent-shell-deck-send (list shell) "hello")
+      (accept-process-output nil 0.3)
+      (should-not (funcall prompts))
+      (should (string-suffix-p "half typed"
+                               (with-current-buffer shell
+                                 (buffer-substring-no-properties (point-min) (point-max))))))))
+
+(ert-deftest agent-shell-deck-integration-send-idle ()
+  (agent-shell-deck-test--with-shell shell
+    (let ((prompts (agent-shell-deck-test--record-prompts shell)))
+      (agent-shell-deck-send (list shell) "hello")
+      (agent-shell-deck-test--wait
+       (lambda () (eq (agent-shell-deck-test--state shell) 'unread)))
+      (should (equal (funcall prompts) '("hello")))
+      ;; Sent without showing the shell.
+      (should-not (get-buffer-window shell)))))
+
+(ert-deftest agent-shell-deck-integration-send-busy-queues ()
+  (agent-shell-deck-test--with-shell shell
+    (let ((prompts (agent-shell-deck-test--record-prompts shell)))
+      (agent-shell-deck-test--submit shell "delay")
+      (agent-shell-deck-test--wait
+       (lambda () (eq (agent-shell-deck-test--state shell) 'working)))
+      (agent-shell-deck-send (list shell) "after")
+      (should (equal (funcall prompts) '("delay")))
+      (agent-shell-deck-test--wait (lambda () (member "after" (funcall prompts))))
+      (agent-shell-deck-test--wait
+       (lambda () (eq (agent-shell-deck-test--state shell) 'unread))))))
+
+(ert-deftest agent-shell-deck-integration-send-busy-keeps-draft ()
+  ;; Queueing does not touch the prompt, so a draft is no reason to skip.
+  (agent-shell-deck-test--with-shell shell
+    (let ((prompts (agent-shell-deck-test--record-prompts shell)))
+      (agent-shell-deck-test--submit shell "delay")
+      (agent-shell-deck-test--wait
+       (lambda () (eq (agent-shell-deck-test--state shell) 'working)))
+      (agent-shell-deck-test--type shell "half typed")
+      (agent-shell-deck-send (list shell) "after")
+      (agent-shell-deck-test--wait (lambda () (member "after" (funcall prompts))))
+      (should-not (seq-some (lambda (p) (string-match-p "half typed" p)) (funcall prompts)))
+      (agent-shell-deck-test--wait
+       (lambda () (with-current-buffer shell
+                    (string-suffix-p "half typed"
+                                     (buffer-substring-no-properties (point-min) (point-max)))))))))
+
+(ert-deftest agent-shell-deck-integration-send-while-starting-skips ()
+  ;; A starting shell would only take the prompt later, after a draft
+  ;; typed meanwhile, so it is skipped instead.
+  (skip-unless (executable-find "python3"))
+  (let* ((agent-shell-deck-notify-function nil)
+         (agent-shell-inhibit-system-sleep nil)
+         (shell-maker-prompt-before-killing-buffer nil)
+         (agent-shell-show-welcome-message nil)
+         (agent-shell-transcript-file-path-function nil)
+         (directory (make-temp-file "deck-test-" t))
+         (messages nil)
+         shell)
+    (unwind-protect
+        (progn
+          (agent-shell-deck-mode 1)
+          (setq shell (agent-shell-deck-compat-start
+                       :directory directory
+                       :config (agent-shell-deck-test--mock-config)))
+          (cl-letf (((symbol-function 'message)
+                     (lambda (format &rest args)
+                       (push (apply #'format-message format args) messages))))
+            (agent-shell-deck-send (list shell) "early"))
+          (should (string-match-p "skipped 1: .*: Agent still starting" (car messages))))
+      (when (buffer-live-p shell)
+        (let ((kill-buffer-query-functions nil))
+          (kill-buffer shell)))
+      (agent-shell-deck-mode -1)
+      (delete-directory directory t))))
+
+(ert-deftest agent-shell-deck-integration-send-fails-closed ()
+  ;; Without a way to see a draft, nothing is sent.
+  (agent-shell-deck-test--with-shell shell
+    (let ((prompts (agent-shell-deck-test--record-prompts shell))
+          (messages nil))
+      (cl-letf (((symbol-function 'agent-shell-deck-compat-draft) (lambda (_) 'unknown))
+                ((symbol-function 'message)
+                 (lambda (format &rest args)
+                   (push (apply #'format-message format args) messages))))
+        (agent-shell-deck-send (list shell) "hello"))
+      (accept-process-output nil 0.2)
+      (should-not (funcall prompts))
+      (should (string-match-p "Cannot check for unsent input" (car messages))))))
+
 (provide 'agent-shell-deck-integration-test)
 ;;; agent-shell-deck-integration-test.el ends here

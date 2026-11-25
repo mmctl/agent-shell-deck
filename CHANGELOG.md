@@ -5,6 +5,24 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The dashboard groups sessions strictly by project; the "Needs
+  attention" group is gone.  Headings show session and attention
+  counts, and sessions needing you come first within their project.
+- Dashboard columns fit the window: the title follows the session name
+  and takes the remaining width, the Project column is gone (the heading
+  names the project), and Agent, Model, Since and Branch are dropped in
+  that order in narrow windows.  Below 32 columns of title, the
+  dashboard uses the compact layout.
+- The compact layout (workspace sidebar) shows a one-character state
+  glyph, the session and its title, and headings keep their counts in
+  view.
+- agent-shell's default buffer names are shortened to the agent name and
+  `<N>` suffix.
+- The linked-worktree marker `⑂` precedes the branch name, so it
+  survives truncation.
+
 ## [0.1.0] - 2026-11-17
 
 ### Added

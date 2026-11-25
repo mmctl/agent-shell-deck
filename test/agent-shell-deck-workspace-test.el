@@ -176,6 +176,24 @@
             (should-not (string-match-p "M1" (buffer-string))))
         (kill-buffer dashboard)))))
 
+(ert-deftest agent-shell-deck-workspace-test-sidebar-readable ()
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let ((fleet (agent-shell-deck-test--fleet dir)))
+        (agent-shell-deck-test--event (nth 2 fleet) 'error :message "Rate limited")
+        (agent-shell-deck-workspace)
+        (let* ((window (agent-shell-deck-workspace--sidebar-window))
+               (room (window-max-chars-per-line window))
+               (lines (agent-shell-deck-test--visible-lines (window-buffer window))))
+          (dolist (line lines)
+            (should (<= (string-width line) room)))
+          (should (member "agent-shell-deck (2)" lines))
+          (should (member "billing-service (2, 1!)" lines))
+          (should (seq-some (lambda (l) (string-match-p "\\`   Claude<2> +Add tests" l))
+                            lines))
+          (should (seq-some (lambda (l) (string-match-p "\\` x Codex +Rate limited" l))
+                            lines)))))))
+
 (ert-deftest agent-shell-deck-test-compact-has-no-header-text ()
   (agent-shell-deck-test--with-fake
     (let ((dashboard (agent-shell-deck-workspace--sidebar-buffer)))

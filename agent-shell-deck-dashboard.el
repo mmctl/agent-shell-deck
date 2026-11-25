@@ -23,9 +23,10 @@
 
 ;;; Commentary:
 
-;; A `tabulated-list-mode' view of all agent-shell sessions, grouped
-;; into a "Needs attention" section followed by one section per project.
-;; The workspace sidebar is the same mode in its compact layout.
+;; A `tabulated-list-mode' view of all agent-shell sessions, one group
+;; per project, most urgent sessions first within each.  Columns are
+;; fitted to the window; narrow windows get a compact layout, which the
+;; workspace sidebar always uses.
 
 ;;; Code:
 
@@ -47,26 +48,36 @@
   "Face for secondary dashboard text."
   :group 'agent-shell-deck)
 
-(defconst agent-shell-deck-dashboard--full-format
-  [("State" 10 nil)
-   ("Session" 26 t)
-   ("Project" 18 t)
-   ("Branch" 18 t)
-   ("Agent" 12 t)
-   ("Model" 16 t)
-   ("Since" 11 nil)
-   ("Title / detail" 0 nil)]
-  "Columns of the full dashboard.")
+(defconst agent-shell-deck-dashboard--columns
+  '((state  "State"   10)
+    (label  "Session" 20)
+    (title  "Title"   nil)
+    (branch "Branch"  20)
+    (agent  "Agent"   12)
+    (model  "Model"   18)
+    (since  "Since"   11))
+  "Columns of the full layout, in order, as (KEY NAME MAXIMUM-WIDTH).
+The state column always has its maximum width and the title takes the
+room left.  The others are as wide as their widest cell, at most
+MAXIMUM-WIDTH and at least as wide as NAME; empty ones are left out.")
 
-(defconst agent-shell-deck-dashboard--compact-format
-  [("State" 10 nil)
-   ("Session" 0 nil)]
-  "Columns of the compact layout used by the workspace sidebar.")
+(defconst agent-shell-deck-dashboard--droppable '(agent model since branch)
+  "Full-layout columns given up, in this order, to make room for the title.")
+
+(defconst agent-shell-deck-dashboard--min-title-width 32
+  "Narrowest title column of the full layout.
+Narrower windows get the compact layout.")
 
 (defvar-local agent-shell-deck-dashboard--compact nil
-  "Non-nil if this buffer uses the compact layout.
+  "Non-nil if this buffer always uses the compact layout.
 Set by modes derived from `agent-shell-deck-dashboard-mode', such as the
-workspace sidebar.")
+workspace sidebar.  Other dashboards use it in narrow windows.")
+
+(defvar-local agent-shell-deck-dashboard--layout nil
+  "Columns of the current layout, as (KEY NAME WIDTH).")
+
+(defvar-local agent-shell-deck-dashboard--width nil
+  "Window width the current layout was made for, or nil.")
 
 (defvar-keymap agent-shell-deck-dashboard-mode-map
   :doc "Keymap for `agent-shell-deck-dashboard-mode'."
@@ -85,7 +96,10 @@ workspace sidebar.")
   "j"   #'agent-shell-deck-next
   "W"   #'agent-shell-deck-worktree-new
   "D"   #'agent-shell-deck-worktree-remove
-  "v"   #'agent-shell-deck-worktree-status)
+  "v"   #'agent-shell-deck-worktree-status
+  ;; Column widths follow the window and are recomputed on every redraw.
+  "{"   #'undefined
+  "}"   #'undefined)
 
 (declare-function agent-shell-deck-worktree-new "agent-shell-deck-worktree")
 (declare-function agent-shell-deck-worktree-remove "agent-shell-deck-worktree")
@@ -96,9 +110,11 @@ workspace sidebar.")
   (tabulated-list-get-id))
 
 (define-derived-mode agent-shell-deck-dashboard-mode tabulated-list-mode "Agent-Deck"
-  "Major mode listing agent-shell sessions.
-Sessions needing attention are listed first, then the others grouped by
-project.  The list updates as agents report events.
+  "Major mode listing agent-shell sessions, grouped by project.
+Within a project, sessions needing attention come first.  The list
+updates as agents report events, and its columns follow the width of
+the window: narrow windows get a compact layout with one-character
+state glyphs.
 
 \\{agent-shell-deck-dashboard-mode-map}"
   :group 'agent-shell-deck
@@ -107,21 +123,12 @@ project.  The list updates as agents report events.
   (setq-local tabulated-list-groups #'agent-shell-deck-dashboard--groups)
   (setq-local revert-buffer-function #'agent-shell-deck-dashboard--revert)
   (setq-local truncate-lines t)
-  (agent-shell-deck-dashboard--set-format)
+  (add-hook 'window-size-change-functions #'agent-shell-deck-dashboard--refit nil t)
+  (add-hook 'window-buffer-change-functions #'agent-shell-deck-dashboard--refit nil t)
   (add-hook 'agent-shell-deck-update-functions #'agent-shell-deck-dashboard--update)
   (add-hook 'kill-buffer-hook #'agent-shell-deck-dashboard--maybe-unhook nil t))
 
-(defun agent-shell-deck-dashboard--set-format ()
-  "Install the column format for the current layout."
-  (setq tabulated-list-format (if agent-shell-deck-dashboard--compact
-                                  agent-shell-deck-dashboard--compact-format
-                                agent-shell-deck-dashboard--full-format))
-  (tabulated-list-init-header)
-  ;; The compact layout is narrow enough to need no column titles.
-  (when agent-shell-deck-dashboard--compact
-    (setq header-line-format nil)))
-
-;;;; Entries
+;;;; Cells
 
 (defun agent-shell-deck-dashboard--since (time)
   "Return TIME as a clock time if today, else as a date and time.
@@ -141,21 +148,42 @@ Absolute times stay correct between redraws, unlike ages."
         (worktree (agent-shell-deck-location-worktree
                    (agent-shell-deck-session-location session))))
     (cond ((and branch worktree)
-           (propertize (concat branch " ⑂")
+           ;; In front, so truncating a long branch name keeps it.
+           (propertize (concat "⑂ " branch)
                        'help-echo (concat "Linked worktree: "
                                           (abbreviate-file-name worktree))))
           (branch branch)
           (t ""))))
 
-(defun agent-shell-deck-dashboard--detail (session)
-  "Return the title/detail column for SESSION."
+(defun agent-shell-deck-dashboard--label (session)
+  "Return the short name of SESSION.
+agent-shell's default buffer names, \"<Agent> Agent @ <project>\" and
+its kebab-case variant, repeat the project of the group heading, so
+only the agent name and any <N> suffix are kept.  Other names, such as
+ones given with `agent-shell-deck-rename', are kept whole."
+  (let ((name (agent-shell-deck-session-name session)))
+    (propertize
+     (if (string-match "\\`\\(.+?\\)\\(?: Agent\\|-agent\\) @ .*?\\(<[0-9]+>\\)?\\'" name)
+         (concat (match-string 1 name) (match-string 2 name))
+       name)
+     'help-echo (format "%s\n%s" name (abbreviate-file-name
+                                       (agent-shell-deck-session-directory session))))))
+
+(defun agent-shell-deck-dashboard--title (session)
+  "Return the title cell of SESSION: the reason for its mark, then its title.
+A session outside any project and without a title shows its directory
+instead, which no heading names."
   (let ((detail (agent-shell-deck-session-detail session))
         (title (agent-shell-deck-session-title session)))
-    (string-join (delq nil (list (when detail
-                                   (propertize detail 'face (agent-shell-deck-dashboard--mark-face session)))
-                                 (when title
-                                   (car (split-string title "\n")))))
-                 "  ")))
+    (string-join
+     (delq nil (list (when detail
+                       (propertize detail 'face (agent-shell-deck-dashboard--mark-face session)))
+                     (cond (title (car (split-string title "\n")))
+                           ((not (agent-shell-deck-location-root
+                                  (agent-shell-deck-session-location session)))
+                            (agent-shell-deck-dashboard--dim
+                             (abbreviate-file-name (agent-shell-deck-session-directory session)))))))
+     "  ")))
 
 (defun agent-shell-deck-dashboard--mark-face (session)
   "Return the face for SESSION's mark."
@@ -163,81 +191,224 @@ Absolute times stay correct between redraws, unlike ages."
       'agent-shell-deck-failed
     'agent-shell-deck-dimmed))
 
-(defun agent-shell-deck-dashboard--entry (session)
-  "Return the tabulated-list entry for SESSION."
-  (let ((state (agent-shell-deck-state-label (agent-shell-deck-session-state session)))
-        (name (agent-shell-deck-session-name session)))
-    (list (agent-shell-deck-session-buffer session)
-          (if agent-shell-deck-dashboard--compact
-              (vector state name)
-            (vector state
-                    name
-                    (or (agent-shell-deck-location-name
-                         (agent-shell-deck-session-location session))
-                        (agent-shell-deck-dashboard--dim
-                         (abbreviate-file-name (agent-shell-deck-session-directory session))))
-                    (agent-shell-deck-dashboard--branch session)
-                    (or (agent-shell-deck-session-agent session) "")
-                    (agent-shell-deck-dashboard--dim (agent-shell-deck-session-model session))
-                    (agent-shell-deck-dashboard--dim
-                     (agent-shell-deck-dashboard--since (agent-shell-deck-session-changed session)))
-                    (agent-shell-deck-dashboard--detail session))))))
+(defun agent-shell-deck-dashboard--cell (key session)
+  "Return the cell of column KEY for SESSION."
+  (pcase-exhaustive key
+    ('glyph (agent-shell-deck-state-glyph (agent-shell-deck-session-state session)))
+    ('state (agent-shell-deck-state-label (agent-shell-deck-session-state session)))
+    ('label (agent-shell-deck-dashboard--label session))
+    ('title (agent-shell-deck-dashboard--title session))
+    ('branch (agent-shell-deck-dashboard--branch session))
+    ('agent (or (agent-shell-deck-session-agent session) ""))
+    ('model (agent-shell-deck-dashboard--dim (agent-shell-deck-session-model session)))
+    ('since (agent-shell-deck-dashboard--dim
+             (agent-shell-deck-dashboard--since (agent-shell-deck-session-changed session))))))
 
-(defun agent-shell-deck-dashboard--heading (title count)
-  "Return a group heading line for TITLE with COUNT sessions."
-  (propertize (format "%s (%d)" title count) 'face 'agent-shell-deck-heading))
+(defun agent-shell-deck-dashboard--fit (string width)
+  "Return STRING cut to WIDTH columns, ending in an ellipsis if cut."
+  (if (> width 0)
+      (truncate-string-to-width string width nil nil t)
+    ""))
+
+(defun agent-shell-deck-dashboard--entry (session)
+  "Return the tabulated-list entry for SESSION in the current layout.
+Cells are cut to their column width here, because `tabulated-list'
+leaves the last column alone, and which column is last depends on the
+window width."
+  (list (agent-shell-deck-session-buffer session)
+        (vconcat
+         (mapcar (pcase-lambda (`(,key ,_name ,width))
+                   (agent-shell-deck-dashboard--fit
+                    (agent-shell-deck-dashboard--cell key session) width))
+                 agent-shell-deck-dashboard--layout))))
+
+;;;; Layout
+
+(defun agent-shell-deck-dashboard--column-width (key name maximum sessions)
+  "Return the width of column KEY titled NAME for SESSIONS.
+That is the width of the widest cell, at most MAXIMUM and at least the
+width of NAME, or 0 if every cell is empty."
+  (let ((widest (seq-reduce (lambda (width session)
+                              (max width (string-width
+                                          (agent-shell-deck-dashboard--cell key session))))
+                            sessions 0)))
+    (if (zerop widest)
+        0
+      (min maximum (max widest (string-width name))))))
+
+(defun agent-shell-deck-dashboard--title-room (columns width)
+  "Return the room the other COLUMNS leave the title in a line WIDTH wide."
+  (- width tabulated-list-padding
+     (seq-reduce (lambda (sum column)
+                   (if (eq (car column) 'title) sum (+ sum (nth 2 column) 1)))
+                 columns 0)))
+
+(defun agent-shell-deck-dashboard--full-layout (sessions width)
+  "Return the full layout for SESSIONS in WIDTH columns, or nil if too narrow.
+Columns in `agent-shell-deck-dashboard--droppable' are given up in order
+until the title has `agent-shell-deck-dashboard--min-title-width'
+columns."
+  (let ((columns
+         (seq-keep (pcase-lambda (`(,key ,name ,maximum))
+                     (let ((width (pcase key
+                                    ('state maximum)
+                                    ('title 0)
+                                    ('label (max (string-width name)
+                                                 (agent-shell-deck-dashboard--column-width
+                                                  key name maximum sessions)))
+                                    (_ (agent-shell-deck-dashboard--column-width
+                                        key name maximum sessions)))))
+                       (when (or (> width 0) (memq key '(label title)))
+                         (list key name width))))
+                   agent-shell-deck-dashboard--columns))
+        (droppable agent-shell-deck-dashboard--droppable))
+    (while (and droppable
+                (< (agent-shell-deck-dashboard--title-room columns width)
+                   agent-shell-deck-dashboard--min-title-width))
+      (setq columns (assq-delete-all (pop droppable) columns)))
+    (let ((room (agent-shell-deck-dashboard--title-room columns width)))
+      (when (>= room agent-shell-deck-dashboard--min-title-width)
+        (setf (nth 2 (assq 'title columns)) room)
+        columns))))
+
+(defun agent-shell-deck-dashboard--compact-layout (sessions width)
+  "Return the compact layout for SESSIONS in WIDTH columns.
+A state glyph, the short name in at most a third of WIDTH (but 8
+columns when there is room), and the title."
+  (let* ((label-room (min (max 8 (/ width 3))
+                          ;; Padding, glyph and two column gaps.
+                          (max 0 (- width tabulated-list-padding 3))))
+         (columns (list (list 'glyph "State" 1)
+                        (list 'label "Session" (agent-shell-deck-dashboard--column-width
+                                                'label "" label-room sessions))
+                        (list 'title "Title" 0))))
+    (setf (nth 2 (assq 'title columns))
+          (max 0 (agent-shell-deck-dashboard--title-room columns width)))
+    columns))
+
+(defun agent-shell-deck-dashboard--layout (sessions width)
+  "Return the columns showing SESSIONS in WIDTH columns, as (KEY NAME WIDTH)."
+  (or (unless agent-shell-deck-dashboard--compact
+        (agent-shell-deck-dashboard--full-layout sessions width))
+      (agent-shell-deck-dashboard--compact-layout sessions width)))
+
+(defun agent-shell-deck-dashboard--compact-p ()
+  "Return non-nil if the current layout is the compact one."
+  (assq 'glyph agent-shell-deck-dashboard--layout))
+
+(defun agent-shell-deck-dashboard--set-layout (layout)
+  "Install LAYOUT, a list of (KEY NAME WIDTH), as the column format."
+  (setq agent-shell-deck-dashboard--layout layout
+        tabulated-list-format
+        (vconcat (mapcar (pcase-lambda (`(,key ,name ,width))
+                           (list name width (and (memq key '(label branch agent model)) t)))
+                         layout)))
+  (tabulated-list-init-header)
+  ;; Compact rows need no column titles.
+  (when (agent-shell-deck-dashboard--compact-p)
+    (setq header-line-format nil)))
+
+(defun agent-shell-deck-dashboard--window-width ()
+  "Return the width to lay out the current buffer for.
+That is the narrowest window showing it, so every window fits the
+lines; without one, the width of the last layout, else of the selected
+window."
+  (if-let* ((windows (get-buffer-window-list nil nil t)))
+      (apply #'min (mapcar #'window-max-chars-per-line windows))
+    (or agent-shell-deck-dashboard--width (window-max-chars-per-line))))
+
+(defun agent-shell-deck-dashboard--refit (window)
+  "Redraw the dashboard in WINDOW if the width it has to fit changed.
+Runs from window change hooks.  Width changes no hook reports, such as
+from line numbers or text scaling, are picked up at the next redraw."
+  (with-current-buffer (window-buffer window)
+    (unless (eql (agent-shell-deck-dashboard--window-width)
+                 agent-shell-deck-dashboard--width)
+      (agent-shell-deck-dashboard--print))))
+
+;;;; Groups
+
+(defun agent-shell-deck-dashboard--project-name (sessions)
+  "Return the name of the project of SESSIONS."
+  (agent-shell-deck-location-name (agent-shell-deck-session-location (car sessions))))
 
 (defun agent-shell-deck-dashboard-group (sessions)
-  "Group SESSIONS for display; return a list of (TITLE . SESSIONS).
-Sessions needing attention form the first group, ordered by urgency.
-The others are grouped by project, projects sorted by name, with
-sessions outside any project last."
-  (let* ((sorted (agent-shell-deck-sort-sessions sessions))
-         (attention (seq-filter #'agent-shell-deck-session-attention-p sorted))
-         (rest (seq-remove #'agent-shell-deck-session-attention-p sorted))
-         (by-project (seq-group-by
-                      (lambda (s) (agent-shell-deck-location-root
-                                   (agent-shell-deck-session-location s)))
-                      rest))
-         (projects (sort (mapcar (lambda (group)
-                                   (cons (agent-shell-deck-dashboard--project-title (cdr group))
-                                         (cdr group)))
-                                 (seq-filter #'car by-project))
-                         (lambda (a b) (string< (car a) (car b)))))
-         (orphans (cdr (assq nil by-project))))
-    (append
-     (when attention (list (cons "Needs attention" attention)))
-     projects
-     (when orphans (list (cons "No project" orphans))))))
+  "Group SESSIONS by project; return a list of (ROOT . SESSIONS).
+ROOT is the project root, or nil for the sessions outside any project,
+which come last.  Projects are sorted by name, so they keep their place
+whatever their sessions do.  Within a project, sessions are sorted with
+`agent-shell-deck-sort-sessions', most urgent first."
+  (let* ((groups (seq-group-by (lambda (s) (agent-shell-deck-location-root
+                                            (agent-shell-deck-session-location s)))
+                               sessions))
+         (projects (sort (seq-filter #'car groups)
+                         :key (lambda (group)
+                                (list (downcase (or (agent-shell-deck-dashboard--project-name
+                                                     (cdr group))
+                                                    ""))
+                                      (car group))))))
+    (mapcar (lambda (group)
+              (cons (car group) (agent-shell-deck-sort-sessions (cdr group))))
+            (append projects (when-let* ((orphans (assq nil groups)))
+                               (list orphans))))))
 
-(defun agent-shell-deck-dashboard--project-title (sessions)
-  "Return the heading for the project of SESSIONS."
-  (let ((location (agent-shell-deck-session-location (car sessions))))
-    (format "%s  %s"
-            (agent-shell-deck-location-name location)
-            (propertize (abbreviate-file-name (agent-shell-deck-location-root location))
-                        'face 'agent-shell-deck-dimmed))))
+(defun agent-shell-deck-dashboard--group-titles (groups)
+  "Return the heading titles of GROUPS, from `agent-shell-deck-dashboard-group'.
+A project is named after its directory, or by its root when another
+project has the same name."
+  (let ((names (mapcar (lambda (group)
+                         (and (car group) (agent-shell-deck-dashboard--project-name (cdr group))))
+                       groups)))
+    (cl-mapcar (lambda (group name)
+                 (cond ((null (car group)) "No project")
+                       ((> (seq-count (lambda (other) (equal other name)) names) 1)
+                        (abbreviate-file-name (car group)))
+                       (t name)))
+               groups names)))
+
+(defun agent-shell-deck-dashboard--heading (title root sessions width)
+  "Return the heading of the group TITLE of SESSIONS, at most WIDTH wide.
+The title is shortened to keep the session and attention counts in
+view.  ROOT, the project root or nil, is shown as help."
+  (let* ((waiting (seq-count #'agent-shell-deck-session-attention-p sessions))
+         (attention (cond ((zerop waiting) "")
+                          ((agent-shell-deck-dashboard--compact-p) (format ", %d!" waiting))
+                          (t (format ", %d %s you" waiting (if (= waiting 1) "needs" "need")))))
+         (counts (concat (format " (%d" (length sessions))
+                         (propertize attention 'face 'agent-shell-deck-mode-line)
+                         ")"))
+         (heading (agent-shell-deck-dashboard--fit
+                   (concat (agent-shell-deck-dashboard--fit
+                            title (- width (string-width counts)))
+                           counts)
+                   width)))
+    (add-face-text-property 0 (length heading) 'agent-shell-deck-heading t heading)
+    (if root
+        (propertize heading 'help-echo (abbreviate-file-name root))
+      heading)))
 
 (defvar-local agent-shell-deck-dashboard--sessions nil
   "Sessions to display at the next print, or nil to fetch them.")
 
 (defun agent-shell-deck-dashboard--groups ()
   "Return the variable `tabulated-list-groups' for the current sessions."
-  (let ((sessions (or agent-shell-deck-dashboard--sessions
-                      (agent-shell-deck-sessions))))
+  (let* ((sessions (or agent-shell-deck-dashboard--sessions
+                       (agent-shell-deck-sessions)))
+         (groups (agent-shell-deck-dashboard-group sessions))
+         (width (or agent-shell-deck-dashboard--width (window-max-chars-per-line))))
     (setq agent-shell-deck-dashboard--sessions nil)
-    (mapcar (lambda (group)
-              (cons (agent-shell-deck-dashboard--heading (car group) (length (cdr group)))
-                    (mapcar #'agent-shell-deck-dashboard--entry (cdr group))))
-            (agent-shell-deck-dashboard-group sessions))))
+    (cl-mapcar (lambda (group title)
+                 (cons (agent-shell-deck-dashboard--heading title (car group) (cdr group) width)
+                       (mapcar #'agent-shell-deck-dashboard--entry (cdr group))))
+               groups (agent-shell-deck-dashboard--group-titles groups))))
 
 ;;;; Printing
 
 (defun agent-shell-deck-dashboard--print (&optional sessions)
   "Redraw the current dashboard from SESSIONS, keeping each window's row.
-Without SESSIONS, take fresh snapshots.  Every window showing the
-dashboard keeps its session (or line, on a heading) at the same screen
-line."
+Without SESSIONS, take fresh snapshots.  The layout is recomputed for
+the width of the windows showing the dashboard, and every such window
+keeps its session (or line, on a heading) at the same screen line."
   (let ((positions
          (mapcar (lambda (window)
                    (with-selected-window window
@@ -245,9 +416,18 @@ line."
                            (or (tabulated-list-get-id) (line-number-at-pos))
                            (count-screen-lines (window-start) (pos-bol)))))
                  (get-buffer-window-list nil nil t)))
-        (sessions (or sessions (agent-shell-deck-sessions))))
-    (setq agent-shell-deck-dashboard--sessions sessions)
-    (tabulated-list-print t)
+        (sessions (or sessions (agent-shell-deck-sessions)))
+        (width (agent-shell-deck-dashboard--window-width)))
+    (setq agent-shell-deck-dashboard--width width
+          agent-shell-deck-dashboard--sessions sessions)
+    (agent-shell-deck-dashboard--set-layout
+     (agent-shell-deck-dashboard--layout sessions width))
+    ;; Printing fails on a sort column the layout left out; ignore the
+    ;; sort until a wider window brings the column back.
+    (let ((tabulated-list-sort-key
+           (and (assoc (car tabulated-list-sort-key) (append tabulated-list-format nil))
+                tabulated-list-sort-key)))
+      (tabulated-list-print t))
     (unless sessions
       (let ((inhibit-read-only t))
         (goto-char (point-max))
@@ -314,13 +494,11 @@ line."
 Enables `agent-shell-deck-mode' so the dashboard stays current."
   (interactive)
   (agent-shell-deck--ensure-mode)
-  (let* ((name agent-shell-deck-dashboard-buffer-name)
-         (existing (get-buffer name))
-         (buffer (agent-shell-deck-dashboard-buffer name)))
-    (when existing
-      (with-current-buffer buffer
-        (agent-shell-deck-dashboard--print)))
-    (pop-to-buffer-same-window buffer)))
+  (let ((buffer (agent-shell-deck-dashboard-buffer agent-shell-deck-dashboard-buffer-name)))
+    (pop-to-buffer-same-window buffer)
+    ;; Redraw once shown, to fit the window.
+    (with-current-buffer buffer
+      (agent-shell-deck-dashboard--print))))
 
 (defun agent-shell-deck-dashboard--require-id ()
   "Return the shell buffer on this line or signal a user error."

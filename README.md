@@ -7,9 +7,9 @@ agent-shell-deck is a frontend only.  Agents, ACP and model communication
 stay in agent-shell; this package lists the shells, tracks which ones need
 you, and gives them a place to live.
 
-- **Dashboard**: every session with its state, project, branch, agent,
-  model and title, with the sessions needing attention at the top and the
-  rest grouped by project.
+- **Dashboard**: every session with its state, title, branch, agent and
+  model, grouped by project, with the sessions needing you first in each
+  project.  Columns fit the window.
 - **Attention tracking**: distinguishes permission requests, agent
   questions, failures, exited agents and unreviewed completions.  Jump to
   the next session needing you; optional mode-line count and echo-area
@@ -103,27 +103,46 @@ on the current line:
 | `g` | Refresh |
 | `S` | Sort by column (from `tabulated-list-mode`) |
 
-Columns: State, Session (buffer name), Project (repository or project
-name), Branch (`⑂` marks a linked worktree), Agent, Model, Since (the time
-of the session's last state-changing event: input, turn end, request,
-answer, error or exit), and the title or the reason for a failure.
+Sessions are grouped by project, projects sorted by name, and sorted by
+urgency within a project.  Each heading shows the number of sessions
+and how many need you.  Sessions in linked worktrees are grouped under
+their repository, so all agents on one repository appear together.
+Sessions outside any project are grouped under "No project".  Two
+projects with the same name are shown by their full directory.
 
-Sessions in linked worktrees are grouped under their repository, so all
-agents on one repository appear together.  Sessions outside any project
-are grouped under "No project".
+Columns: State, Session, Title (or the reason for a failure), Branch
+(`⑂` marks a linked worktree), Agent, Model, and Since (the time of the
+session's last state-changing event: input, turn end, request, answer,
+error or exit).  Session is the buffer name, except that agent-shell's
+default names (`Claude Agent @ my-project<2>`) are shortened to the
+agent and suffix (`Claude<2>`), since the heading names the project.
+
+Columns are as wide as their contents need and the title takes the rest
+of the window.  When the window is too narrow for a title of 32
+columns, Agent, Model, Since and Branch are left out, in that order;
+below that, the dashboard switches to the compact layout of the
+workspace sidebar: a state glyph, the session and the title.  The
+layout fits the narrowest window showing the dashboard and follows
+window resizing; width changes that resize no window, such as turning
+on line numbers or scaling text, take effect at the next update or on
+`g`.  Because widths are recomputed on every update, `{` and `}`
+(`tabulated-list` column resizing) are disabled.
 
 ## Session states
 
-| State | Meaning | Needs you |
-|---|---|---|
-| `permission` | Waiting for a permission decision | yes |
-| `question` | Waiting for an answer to an agent's form question (ACP elicitation) | yes |
-| `failed` | The last request failed; the reason is shown | until acknowledged |
-| `exited` | The agent process has exited (restart with `R`) | until acknowledged |
-| `review` | A turn completed and you have not looked at it | until acknowledged |
-| `working` | The agent is processing | no |
-| `starting` | The agent is initializing | no |
-| `ready` | Idle | no |
+| State | Glyph | Meaning | Needs you |
+|---|---|---|---|
+| `permission` | `!` | Waiting for a permission decision | yes |
+| `question` | `?` | Waiting for an answer to an agent's form question (ACP elicitation) | yes |
+| `failed` | `x` | The last request failed; the reason is shown | until acknowledged |
+| `exited` | `-` | The agent process has exited (restart with `R`) | until acknowledged |
+| `review` | `*` | A turn completed and you have not looked at it | until acknowledged |
+| `working` | `~` | The agent is processing | no |
+| `starting` | `.` | The agent is initializing | no |
+| `ready` | (blank) | Idle | no |
+
+Glyphs are used in the compact layout; hovering shows the state's name.
+In compact headings, `(3, 1!)` means three sessions, one needing you.
 
 **Acknowledgement.**  A `review`, `failed` or `exited` mark is cleared
 when:

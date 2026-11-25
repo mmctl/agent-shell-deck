@@ -62,3 +62,69 @@ commit.
 - [x] Phase 2 (workspace)
 - [x] Phase 3 (worktrees; attention navigation, mode line and notifications landed in phase 1)
 - [x] Phase 4 (hardening and packaging)
+
+# Fleet management (0.2)
+
+Settled 2026-11-25, after first use of 0.1.  Same phase discipline as
+above.
+
+## Problems found in 0.1
+
+- The full dashboard's fixed columns put the title at column 119; the
+  project appears three times per row (heading, Project column, default
+  buffer name) and the agent twice.
+- The 32-column sidebar shows a 10-column state word and a buffer name
+  cut before its `<N>` suffix, so sessions of one project look alike;
+  headings show the full root path before the count, which is cut off.
+- Sessions needing attention are pulled out of their project into a
+  separate group.  Commands act on one session at a time; a heading line
+  has no meaning.
+- One workspace per frame, recognized by tab name, with one global
+  sidebar; per-project workspaces are impossible.
+- Prompts cannot be sent from the deck.
+
+## Decisions
+
+| # | Decision |
+|---|----------|
+| 12 | Group strictly by project; no "Needs attention" group.  Projects sorted by name (stable); sessions by urgency within a project; headings show session and attention counts |
+| 13 | Row label leads with the session title; the default `<Agent> Agent @ <project>` buffer name is shortened to `<Agent><N>`, user-chosen names are kept |
+| 14 | Prompts are read in the minibuffer; no compose buffer |
+| 15 | A target shell with unsent input at its prompt is skipped and reported, never merged |
+| 16 | A busy target gets the prompt through `agent-shell-busy-submit-default-function` (queue by default) |
+| 17 | The global workspace keeps listing projects that have their own workspace |
+| 18 | Showing a session whose project has its own workspace tab switches to that tab |
+| 19 | Workspace tabs are recognized by a tab parameter holding their scope, not by name |
+| 20 | Keys: `m`/`u` mark (a heading marks its project), `U` unmark all, `TAB` fold the project at point, `S-TAB` fold all, `M-n`/`M-p` next/previous project, `s` send prompt, `w` project workspace |
+| 21 | Bulk target rule: marked sessions, else the project on a heading line, else the session at point |
+
+## Phases
+
+5. **Layout** -- strict project groups, headings with counts, title-led
+   rows, window-width-dependent columns, state glyphs in the sidebar.
+6. **Marks and group operations** -- marks kept across redraws, target
+   rule, folding, project navigation; kill, interrupt, acknowledge,
+   restart, tile and peek act on targets.
+7. **Send prompts** -- `s` to targets; skip drafts (test-first) and
+   exited sessions; report the outcome.
+8. **Per-project workspaces** -- scoped tabs and sidebars, `w`,
+   routing to the owning tab, cleanup.
+9. **Docs and review** -- architecture, final review.  README and
+   CHANGELOG are updated in the phase that changes the behavior they
+   describe.
+
+## Risks
+
+- `agent-shell--prompt-input` (private) is the only draft check; if it
+  disappears, sending must refuse rather than risk merging a draft.
+- Tab parameters surviving tab switches is verified on Emacs 31.1 only.
+- Folding and marks must survive `tabulated-list-print`, which erases
+  the buffer on every redraw.
+
+## Status
+
+- [x] Phase 5 (layout)
+- [ ] Phase 6 (marks and group operations)
+- [ ] Phase 7 (send prompts)
+- [ ] Phase 8 (per-project workspaces)
+- [ ] Phase 9 (docs and review)

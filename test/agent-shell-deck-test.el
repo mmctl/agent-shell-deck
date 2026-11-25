@@ -283,13 +283,43 @@
                         (agent-shell-deck-test--session "loose" 'ready nil)
                         (agent-shell-deck-test--session "a1" 'working "/src/alpha/")
                         (agent-shell-deck-test--session "b2" 'unread "/src/beta/")))))
-    (should (equal (mapcar (lambda (g) (substring-no-properties (car g))) groups)
-                   '("Needs attention" "alpha  /src/alpha/" "beta  /src/beta/" "No project")))
-    (should (equal (mapcar #'agent-shell-deck-session-name (cdr (nth 0 groups))) '("b2")))
-    (should (equal (mapcar #'agent-shell-deck-session-name (cdr (nth 2 groups))) '("b1")))))
+    ;; Sessions needing attention stay in their project, first.
+    (should (equal (mapcar #'car groups) '("/src/alpha/" "/src/beta/" nil)))
+    (should (equal (mapcar #'agent-shell-deck-session-name (cdr (nth 1 groups)))
+                   '("b2" "b1")))
+    (should (equal (agent-shell-deck-dashboard--group-titles groups)
+                   '("alpha" "beta" "No project")))))
+
+(ert-deftest agent-shell-deck-test-grouping-ignores-state ()
+  ;; Projects keep their order whatever their sessions' states.
+  (let ((groups (agent-shell-deck-dashboard-group
+                 (list (agent-shell-deck-test--session "z" 'permission "/src/Zeta/")
+                       (agent-shell-deck-test--session "a" 'ready "/src/alpha/")))))
+    (should (equal (mapcar #'car groups) '("/src/alpha/" "/src/Zeta/")))))
+
+(ert-deftest agent-shell-deck-test-group-titles-disambiguate-same-name ()
+  (let ((groups (agent-shell-deck-dashboard-group
+                 (list (agent-shell-deck-test--session "x" 'ready "/src/one/app/")
+                       (agent-shell-deck-test--session "y" 'ready "/src/two/app/")
+                       (agent-shell-deck-test--session "z" 'ready "/src/web/")))))
+    (should (equal (agent-shell-deck-dashboard--group-titles groups)
+                   '("/src/one/app/" "/src/two/app/" "web")))))
 
 (ert-deftest agent-shell-deck-test-grouping-empty ()
   (should-not (agent-shell-deck-dashboard-group nil)))
+
+(ert-deftest agent-shell-deck-test-session-label ()
+  (let ((label (lambda (name)
+                 (substring-no-properties
+                  (agent-shell-deck-dashboard--label
+                   (agent-shell-deck-session--create :name name :directory "/tmp/"))))))
+    (should (equal (funcall label "Claude Agent @ agent-shell-deck") "Claude"))
+    (should (equal (funcall label "Claude Agent @ agent-shell-deck<2>") "Claude<2>"))
+    (should (equal (funcall label "Claude Code Agent @ my project") "Claude Code"))
+    (should (equal (funcall label "claude-agent @ my-project<3>") "claude<3>"))
+    (should (equal (funcall label "claude-agent @ my-project") "claude"))
+    (should (equal (funcall label "invoice export") "invoice export"))
+    (should (equal (funcall label "Agent @ x") "Agent @ x"))))
 
 ;;;; Locations
 
@@ -305,6 +335,14 @@
   "Write CONTENTS to FILE, creating directories."
   (make-directory (file-name-directory file) t)
   (with-temp-file file (insert contents)))
+
+(defun agent-shell-deck-test--repo (parent name &optional branch)
+  "Create a Git checkout NAME under PARENT on BRANCH; return its directory.
+Only the files location detection reads are written."
+  (let ((dir (file-name-as-directory (expand-file-name name parent))))
+    (agent-shell-deck-test--write (expand-file-name ".git/HEAD" dir)
+                                  (concat "ref: refs/heads/" (or branch "main") "\n"))
+    dir))
 
 (ert-deftest agent-shell-deck-test-location-main-worktree ()
   (agent-shell-deck-test--with-dir dir
@@ -365,8 +403,8 @@
             (agent-shell-deck-test--event a 'turn-complete :stop-reason "end_turn")
             (agent-shell-deck-dashboard--print)
             (let ((text (buffer-string)))
-              (should (string-match-p "^Needs attention (1)" text))
-              (should (string-match-p "alpha-shell.*M1.*Fix the bug" text))
+              (should (string-match-p "^No project (2, 1 needs you)" text))
+              (should (string-match-p "alpha-shell.*Fix the bug.*M1" text))
               (should (string-match-p "review" text))
               (should (string-match-p "beta-shell" text)))
             (goto-char (point-min))
@@ -394,7 +432,7 @@
             (switch-to-buffer dashboard)
             (goto-char (point-min))
             (search-forward "b-shell")
-            ;; b moves to the attention group at the top.
+            ;; b moves above a, to the top of its group.
             (agent-shell-deck-test--event b 'turn-complete :stop-reason "end_turn")
             (agent-shell-deck-dashboard--print)
             (should (eq (tabulated-list-get-id) b)))
@@ -575,22 +613,301 @@
 
 (ert-deftest agent-shell-deck-test-dashboard-keeps-heading-line ()
   (agent-shell-deck-test--with-fake
-    (let ((a (agent-shell-deck-test--shell "a"))
-          (dashboard nil))
-      (agent-shell-deck-test--shell "b")
-      (agent-shell-deck-test--event a 'error :message "x")
-      ;; Lines: "Needs attention", a, "No project", b.
-      (setq dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*"))
+    (agent-shell-deck-test--with-dir dir
+      (let ((a (agent-shell-deck-test--shell "a"))
+            (dashboard nil))
+        (with-current-buffer a
+          (setq default-directory (agent-shell-deck-test--repo dir "alpha")))
+        (agent-shell-deck-test--shell "b")
+        (agent-shell-deck-test--event a 'error :message "x")
+        ;; Lines: "alpha", a, "No project", b.
+        (setq dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*"))
+        (unwind-protect
+            (save-window-excursion
+              (switch-to-buffer dashboard)
+              (goto-char (point-min))
+              (forward-line 2)
+              (should-not (tabulated-list-get-id))
+              (agent-shell-deck-dashboard--print)
+              (should (= (line-number-at-pos) 3))
+              (should-not (tabulated-list-get-id)))
+          (kill-buffer dashboard))))))
+
+;;;; Layout
+
+(defun agent-shell-deck-test--visible-line ()
+  "Return the current line as displayed.
+Text covered by a `display' string shows that string, and a display
+space aligned to a column pads to it, as `tabulated-list' uses both to
+truncate and align columns."
+  (let ((pos (pos-bol))
+        (end (pos-eol))
+        (out ""))
+    (while (< pos end)
+      (let ((display (get-text-property pos 'display))
+            (next (next-single-property-change pos 'display nil end)))
+        (setq out (cond ((stringp display) (concat out display))
+                        ((and (eq (car-safe display) 'space)
+                              (plist-get (cdr display) :align-to))
+                         (let ((column (plist-get (cdr display) :align-to)))
+                           (concat out (make-string (max 0 (- column (string-width out)))
+                                                    ?\s))))
+                        (t (concat out (buffer-substring-no-properties pos next))))
+              pos next)))
+    out))
+
+(defun agent-shell-deck-test--visible-lines (buffer)
+  "Return the lines of BUFFER as displayed."
+  (with-current-buffer buffer
+    (save-excursion
+      (goto-char (point-min))
+      (let (lines)
+        (while (not (eobp))
+          (push (agent-shell-deck-test--visible-line) lines)
+          (forward-line 1))
+        (nreverse lines)))))
+
+(defun agent-shell-deck-test--fleet (dir)
+  "Create fake sessions in two projects under DIR; return their buffers.
+Names, titles and models are realistic in length."
+  (let ((deck (agent-shell-deck-test--repo dir "agent-shell-deck"))
+        (billing (agent-shell-deck-test--repo dir "billing-service"
+                                              "feature/invoice-export-v2")))
+    (mapcar (pcase-lambda (`(,name ,directory . ,plist))
+              (let ((buffer (apply #'agent-shell-deck-test--shell name plist)))
+                (with-current-buffer buffer
+                  (setq default-directory directory))
+                buffer))
+            `(("Claude Agent @ agent-shell-deck" ,deck :model "claude-opus-5-5"
+               :title "Refactor dashboard column layout for narrow windows")
+              ("Claude Agent @ agent-shell-deck<2>" ,deck :model "claude-sonnet-5-5"
+               :title "Add tests for worktree removal")
+              ("Codex Agent @ billing-service" ,billing :model "gpt-5.5-codex"
+               :title "Export invoices as CSV")
+              ("Claude Agent @ billing-service" ,billing :model "claude-opus-5-5")))))
+
+(defmacro agent-shell-deck-test--with-frame-width (&rest body)
+  "Run BODY in the selected window, restoring the frame size afterwards."
+  (declare (indent 0))
+  `(let ((width (frame-width))
+         (height (frame-height)))
+     (unwind-protect
+         (save-window-excursion
+           (delete-other-windows)
+           ,@body)
+       (set-frame-size (selected-frame) width height))))
+
+(defun agent-shell-deck-test--render (buffer width)
+  "Show BUFFER in a frame WIDTH columns wide; return its visible lines."
+  (set-frame-size (selected-frame) width 40)
+  (switch-to-buffer buffer)
+  (agent-shell-deck-dashboard--print)
+  (agent-shell-deck-test--visible-lines buffer))
+
+(defun agent-shell-deck-test--header ()
+  "Return the column titles of the current buffer's header line.
+Read from the header string `tabulated-list' builds, as
+`format-mode-line' yields nothing in batch mode."
+  (mapconcat (lambda (part) (if (stringp part) (substring-no-properties part) ""))
+             (ensure-list header-line-format) ""))
+
+(ert-deftest agent-shell-deck-test-layout-fits-window ()
+  (agent-shell-deck-test--with-fake
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+        (unwind-protect
+            (agent-shell-deck-test--with-frame-width
+              (dolist (width '(200 100 80 60 40))
+                (let ((lines (agent-shell-deck-test--render dashboard width))
+                      (room (window-max-chars-per-line)))
+                  (dolist (line lines)
+                    (should (<= (string-width line) room)))
+                  ;; Instances of one agent stay distinguishable.
+                  (should (seq-some (lambda (l) (string-match-p "Claude<2>" l)) lines))
+                  ;; The title is visible at every width.
+                  (should (seq-some (lambda (l) (string-match-p "Add tests" l)) lines)))))
+          (kill-buffer dashboard))))))
+
+(ert-deftest agent-shell-deck-test-layout-drops-columns-by-width ()
+  (agent-shell-deck-test--with-fake
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--event (car (agent-shell-deck-test--fleet dir))
+                                    'turn-complete :stop-reason "end_turn")
+      (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+        (unwind-protect
+            (agent-shell-deck-test--with-frame-width
+              (let ((lines (agent-shell-deck-test--render dashboard 200)))
+                (should (string-match-p
+                         "State +Session +Title +Branch +Agent +Model +Since"
+                         (agent-shell-deck-test--header)))
+                ;; The project is in the heading only, not on every row.
+                (should (equal (seq-count (lambda (l) (string-match-p "billing-service" l))
+                                          lines)
+                               1))
+                (should (seq-some (lambda (l) (string-match-p
+                                               "Refactor dashboard column layout for narrow windows"
+                                               l))
+                                  lines)))
+              (agent-shell-deck-test--render dashboard 100)
+              (should (string-match-p "State +Session +Title +Branch +Model +Since"
+                                      (agent-shell-deck-test--header)))
+              (agent-shell-deck-test--render dashboard 80)
+              (should (string-match-p "State +Session +Title +Branch *\\'"
+                                      (agent-shell-deck-test--header)))
+              (agent-shell-deck-test--render dashboard 60)
+              (should (string-match-p "State +Session +Title *\\'"
+                                      (agent-shell-deck-test--header)))
+              ;; Too narrow for a title column: rows become compact.
+              (let ((lines (agent-shell-deck-test--render dashboard 40)))
+                (should-not header-line-format)
+                (should (seq-some (lambda (l) (string-match-p "\\` \\* Claude +Refactor" l))
+                                  lines))))
+          (kill-buffer dashboard))))))
+
+(ert-deftest agent-shell-deck-test-worktree-marker-survives-truncation ()
+  (agent-shell-deck-test--with-fake
+    (agent-shell-deck-test--with-dir dir
+      (let* ((branch "feature/a-branch-name-longer-than-its-column")
+             (repo (agent-shell-deck-test--repo dir "repo"))
+             (tree (expand-file-name "repo-worktrees/topic/" dir))
+             (gitdir (expand-file-name ".git/worktrees/topic/" repo))
+             (shell (agent-shell-deck-test--shell "s" :title "Work")))
+        (agent-shell-deck-test--write (expand-file-name "HEAD" gitdir)
+                                      (concat "ref: refs/heads/" branch "\n"))
+        (agent-shell-deck-test--write (expand-file-name "commondir" gitdir) "../..\n")
+        (agent-shell-deck-test--write (expand-file-name ".git" tree)
+                                      (concat "gitdir: " gitdir "\n"))
+        (with-current-buffer shell
+          (setq default-directory tree))
+        (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+          (unwind-protect
+              (agent-shell-deck-test--with-frame-width
+                (let ((lines (agent-shell-deck-test--render dashboard 120)))
+                  (should (string-match-p "Branch" (agent-shell-deck-test--header)))
+                  (should (seq-some (lambda (l) (string-match-p "Work +⑂ feature/" l))
+                                    lines))))
+            (kill-buffer dashboard)))))))
+
+(ert-deftest agent-shell-deck-test-layout-follows-window-width ()
+  (agent-shell-deck-test--with-fake
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+        (unwind-protect
+            (agent-shell-deck-test--with-frame-width
+              (agent-shell-deck-test--render dashboard 200)
+              (should (string-match-p "Model" (agent-shell-deck-test--header)))
+              (set-frame-size (selected-frame) 60 40)
+              (agent-shell-deck-dashboard--refit (selected-window))
+              (should-not (string-match-p "Model" (agent-shell-deck-test--header))))
+          (kill-buffer dashboard))))))
+
+(ert-deftest agent-shell-deck-test-heading-counts ()
+  (agent-shell-deck-test--with-fake
+    (agent-shell-deck-test--with-dir dir
+      (let* ((fleet (agent-shell-deck-test--fleet dir))
+             (dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+        (agent-shell-deck-test--event (nth 2 fleet) 'error :message "Rate limited")
+        (unwind-protect
+            (agent-shell-deck-test--with-frame-width
+              (let ((lines (agent-shell-deck-test--render dashboard 100)))
+                (should (member "agent-shell-deck (2)" lines))
+                (should (member "billing-service (2, 1 needs you)" lines)))
+              ;; In compact rows the heading is shortened to fit, keeping
+              ;; the counts.
+              (let ((lines (agent-shell-deck-test--render dashboard 20)))
+                (should (seq-some (lambda (l)
+                                    (string-match-p
+                                     "\\`billing-.*\\(…\\|\\.\\.\\.\\) (2, 1!)\\'" l))
+                                  lines))))
+          (kill-buffer dashboard))))))
+
+(ert-deftest agent-shell-deck-test-layout-tiny-windows ()
+  (agent-shell-deck-test--with-fake
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+        (unwind-protect
+            (agent-shell-deck-test--with-frame-width
+              (dolist (width '(13 11 6))
+                (let ((lines (agent-shell-deck-test--render dashboard width))
+                      (room (window-max-chars-per-line)))
+                  (dolist (line lines)
+                    (should (<= (string-width line) room))))))
+          (kill-buffer dashboard))))))
+
+(ert-deftest agent-shell-deck-test-layout-fits-narrowest-window ()
+  (agent-shell-deck-test--with-fake
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+        (unwind-protect
+            (agent-shell-deck-test--with-frame-width
+              (set-frame-size (selected-frame) 160 40)
+              (switch-to-buffer dashboard)
+              (let ((other (split-window-right 70)))
+                (set-window-buffer other dashboard)
+                (agent-shell-deck-dashboard--print)
+                (let ((room (min (window-max-chars-per-line)
+                                 (window-max-chars-per-line other))))
+                  (dolist (line (agent-shell-deck-test--visible-lines dashboard))
+                    (should (<= (string-width line) room))))))
+          (kill-buffer dashboard))))))
+
+(ert-deftest agent-shell-deck-test-layout-no-sessions-header ()
+  (agent-shell-deck-test--with-fake
+    (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
       (unwind-protect
-          (save-window-excursion
-            (switch-to-buffer dashboard)
-            (goto-char (point-min))
-            (forward-line 2)
-            (should-not (tabulated-list-get-id))
-            (agent-shell-deck-dashboard--print)
-            (should (= (line-number-at-pos) 3))
-            (should-not (tabulated-list-get-id)))
+          (agent-shell-deck-test--with-frame-width
+            (agent-shell-deck-test--render dashboard 100)
+            (should (string-match-p "State +Session +Title" (agent-shell-deck-test--header))))
         (kill-buffer dashboard)))))
+
+(ert-deftest agent-shell-deck-test-sort-survives-layout-changes ()
+  (agent-shell-deck-test--with-fake
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+        (unwind-protect
+            (agent-shell-deck-test--with-frame-width
+              (agent-shell-deck-test--render dashboard 200)
+              (setq tabulated-list-sort-key (cons "Model" nil))
+              ;; Model is dropped at 60 columns, and comes back at 200.
+              (agent-shell-deck-test--render dashboard 60)
+              (agent-shell-deck-test--render dashboard 200)
+              (should (equal tabulated-list-sort-key (cons "Model" nil)))
+              ;; Sorting by name works in the compact layout too.
+              (agent-shell-deck-test--render dashboard 40)
+              (goto-char (point-min))
+              (search-forward "Claude<2>")
+              (tabulated-list-sort 1)
+              (should (equal (car tabulated-list-sort-key) "Session")))
+          (kill-buffer dashboard))))))
+
+(ert-deftest agent-shell-deck-test-heading-plural ()
+  (agent-shell-deck-test--with-fake
+    (agent-shell-deck-test--with-dir dir
+      (let ((fleet (agent-shell-deck-test--fleet dir))
+            (dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+        (agent-shell-deck-test--event (nth 2 fleet) 'error :message "x")
+        (agent-shell-deck-test--event (nth 3 fleet) 'error :message "y")
+        (unwind-protect
+            (agent-shell-deck-test--with-frame-width
+              (should (member "billing-service (2, 2 need you)"
+                              (agent-shell-deck-test--render dashboard 100))))
+          (kill-buffer dashboard))))))
+
+(ert-deftest agent-shell-deck-test-dashboard-refits-on-window-changes ()
+  (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
+    (unwind-protect
+        (with-current-buffer dashboard
+          (should (memq #'agent-shell-deck-dashboard--refit window-size-change-functions))
+          (should (memq #'agent-shell-deck-dashboard--refit window-buffer-change-functions))
+          ;; Column widths follow the window, so manual widening is off.
+          (should (eq (key-binding "{") #'undefined))
+          (should (eq (key-binding "}") #'undefined)))
+      (kill-buffer dashboard))))
 
 (ert-deftest agent-shell-deck-test-since-column ()
   (should (equal (agent-shell-deck-dashboard--since nil) ""))

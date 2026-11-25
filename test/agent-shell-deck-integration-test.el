@@ -164,7 +164,7 @@ Submitting displays the shell; a shell being looked at is not marked."
                (with-current-buffer dashboard
                  (save-excursion
                    (goto-char (point-min))
-                   (re-search-forward "^Needs attention (1)" nil t))))))
+                   (search-forward "(1, 1 needs you)" nil t))))))
         (kill-buffer dashboard)))))
 
 (ert-deftest agent-shell-deck-integration-viewport-resolves-to-shell ()

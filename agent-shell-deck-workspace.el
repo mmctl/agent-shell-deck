@@ -163,8 +163,7 @@ the action alist."
   "Compact session list shown in the agent workspace.
 \\{agent-shell-deck-workspace-sidebar-mode-map}"
   :group 'agent-shell-deck
-  (setq agent-shell-deck-dashboard--compact t)
-  (agent-shell-deck-dashboard--set-format))
+  (setq agent-shell-deck-dashboard--compact t))
 
 (defun agent-shell-deck-workspace--sidebar-buffer ()
   "Return the sidebar buffer, creating it if needed."
@@ -182,14 +181,18 @@ the action alist."
   (add-hook 'tab-bar-tab-pre-close-functions
             #'agent-shell-deck-workspace--before-tab-close)
   (or (agent-shell-deck-workspace--sidebar-window)
-      (display-buffer-in-side-window
-       (agent-shell-deck-workspace--sidebar-buffer)
-       `((side . ,agent-shell-deck-workspace-sidebar-side)
-         (slot . 0)
-         (window-width . ,agent-shell-deck-workspace-sidebar-width)
-         (dedicated . t)
-         (preserve-size . (t . nil))
-         (window-parameters . ((no-delete-other-windows . t)))))))
+      (when-let* ((window (display-buffer-in-side-window
+                           (agent-shell-deck-workspace--sidebar-buffer)
+                           `((side . ,agent-shell-deck-workspace-sidebar-side)
+                             (slot . 0)
+                             (window-width . ,agent-shell-deck-workspace-sidebar-width)
+                             (dedicated . t)
+                             (preserve-size . (t . nil))
+                             (window-parameters . ((no-delete-other-windows . t)))))))
+        ;; Fit the list to the new window right away, not at redisplay.
+        (with-current-buffer (window-buffer window)
+          (agent-shell-deck-dashboard--print))
+        window)))
 
 (defun agent-shell-deck-workspace--initial-buffer ()
   "Return the buffer to show in the main area of a new workspace.

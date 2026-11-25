@@ -126,15 +126,17 @@ display, and is empty while no session needs attention."
 ;;;; Session model
 
 (defconst agent-shell-deck-states
-  '((permission "permission" agent-shell-deck-permission)
-    (input      "question"   agent-shell-deck-input)
-    (failed     "failed"     agent-shell-deck-failed)
-    (exited     "exited"     agent-shell-deck-exited)
-    (unread     "review"     agent-shell-deck-unread)
-    (working    "working"    agent-shell-deck-working)
-    (starting   "starting"   agent-shell-deck-starting)
-    (ready      "ready"      agent-shell-deck-ready))
-  "Session states in priority order, with display label and face.")
+  '((permission "permission" agent-shell-deck-permission "!")
+    (input      "question"   agent-shell-deck-input      "?")
+    (failed     "failed"     agent-shell-deck-failed     "x")
+    (exited     "exited"     agent-shell-deck-exited     "-")
+    (unread     "review"     agent-shell-deck-unread     "*")
+    (working    "working"    agent-shell-deck-working    "~")
+    (starting   "starting"   agent-shell-deck-starting   ".")
+    (ready      "ready"      agent-shell-deck-ready      " "))
+  "Session states in priority order, with display label, face and glyph.
+Glyphs are single ASCII characters, so they have the same width in
+every font.")
 
 (cl-defstruct (agent-shell-deck-location
                (:constructor agent-shell-deck-location--create)
@@ -188,6 +190,11 @@ the attention mark; the mark takes precedence over `starting' and
   "Return STATE's label, propertized with its face."
   (pcase-let ((`(,label ,face) (alist-get state agent-shell-deck-states)))
     (propertize (or label (format "%s" state)) 'face face)))
+
+(defun agent-shell-deck-state-glyph (state)
+  "Return STATE's one-character glyph, with its face and its label as help."
+  (pcase-let ((`(,label ,face ,glyph) (alist-get state agent-shell-deck-states)))
+    (propertize (or glyph " ") 'face face 'help-echo (or label (format "%s" state)))))
 
 (defun agent-shell-deck-session-before-p (a b)
   "Return non-nil if session A sorts before session B.

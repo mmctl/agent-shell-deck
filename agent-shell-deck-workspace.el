@@ -38,6 +38,7 @@
 
 (require 'agent-shell-deck)
 (require 'agent-shell-deck-dashboard)
+(require 'project)
 (require 'tab-bar)
 
 (defcustom agent-shell-deck-workspace-tab-name "Agents"
@@ -291,16 +292,20 @@ SCOPE defaults to that of the current tab, else `all'."
         (agent-shell-deck-dashboard--print))
       window)))
 
+(defun agent-shell-deck-workspace--sessions (scope)
+  "Return the sessions a workspace for SCOPE lists."
+  (seq-filter (lambda (s)
+                (or (eq scope 'all)
+                    (equal (agent-shell-deck-location-root
+                            (agent-shell-deck-session-location s))
+                           scope)))
+              (agent-shell-deck-sessions)))
+
 (defun agent-shell-deck-workspace--initial-buffer (scope)
   "Return the buffer to show in the main area of a new workspace for SCOPE.
 The most urgent session needing attention, else the most recently used
 session, else the full dashboard."
-  (let ((sessions (seq-filter (lambda (s)
-                                (or (eq scope 'all)
-                                    (equal (agent-shell-deck-location-root
-                                            (agent-shell-deck-session-location s))
-                                           scope)))
-                              (agent-shell-deck-sessions))))
+  (let ((sessions (agent-shell-deck-workspace--sessions scope)))
     (or (when-let* ((urgent (car (agent-shell-deck-sort-sessions
                                   (seq-filter #'agent-shell-deck-session-attention-p
                                               sessions)))))
@@ -349,45 +354,109 @@ other tab."
   (interactive)
   (agent-shell-deck-workspace--open 'all agent-shell-deck-workspace-tab-name))
 
-(defun agent-shell-deck-workspace--read-project ()
-  "Return the project root for `agent-shell-deck-workspace-project'.
-In a session list, the project at point; elsewhere, read one of the
-projects that have sessions, defaulting to the current one."
-  (if-let* ((group (and agent-shell-deck-session-at-point-function
-                        (agent-shell-deck-dashboard--group-at-point))))
-      (or (car group)
-          (user-error "Sessions outside any project have no project workspace"))
-    (let* ((roots (seq-uniq (delq nil (mapcar (lambda (s)
-                                                (agent-shell-deck-location-root
-                                                 (agent-shell-deck-session-location s)))
-                                              (agent-shell-deck-sessions)))))
-           (choices (mapcar (lambda (root)
-                              (cons (format "%s  %s"
-                                            (agent-shell-deck-workspace--project-name root)
-                                            (abbreviate-file-name root))
-                                    root))
-                            roots))
-           (current (agent-shell-deck-workspace--root-of (current-buffer))))
-      (unless roots
-        (user-error "No agent-shell sessions in any project"))
-      (cdr (assoc (completing-read "Project workspace: " choices nil t nil nil
-                                   (car (rassoc current choices)))
-                  choices)))))
+(defun agent-shell-deck-workspace--choose-project ()
+  "Read one of the projects that have sessions and return its root.
+The project of the current buffer is the default."
+  (let* ((roots (seq-uniq (delq nil (mapcar (lambda (s)
+                                              (agent-shell-deck-location-root
+                                               (agent-shell-deck-session-location s)))
+                                            (agent-shell-deck-sessions)))))
+         (choices (mapcar (lambda (root)
+                            (cons (format "%s  %s"
+                                          (agent-shell-deck-workspace--project-name root)
+                                          (abbreviate-file-name root))
+                                  root))
+                          roots))
+         (current (agent-shell-deck-workspace--root-of (current-buffer))))
+    (unless roots
+      (user-error "No agent-shell sessions in any project"))
+    (cdr (assoc (completing-read "Project workspace: " choices nil t nil nil
+                                 (car (rassoc current choices)))
+                choices))))
+
+(defun agent-shell-deck-workspace--start-directory (directory root)
+  "Return the directory to start an agent in for DIRECTORY.
+ROOT is the root the deck groups DIRECTORY's sessions under.  Use the
+project.el root of DIRECTORY (for a linked worktree, the worktree) if
+the deck groups it under ROOT too, so that the agent is listed in ROOT's
+workspace; otherwise, as for a submodule that project.el merges into its
+parent, use ROOT."
+  (let ((candidate (when-let* ((project (project-current nil directory)))
+                     (file-name-as-directory (expand-file-name (project-root project))))))
+    (if (and candidate
+             (equal (agent-shell-deck-location-root (agent-shell-deck-location candidate))
+                    root))
+        candidate
+      root)))
+
+(defun agent-shell-deck-workspace--read-project (&optional choose)
+  "Return (ROOT . DIRECTORY) for `agent-shell-deck-workspace-project'.
+ROOT is the root the deck groups the project's sessions under; DIRECTORY
+is where a new agent for it starts.  With CHOOSE non-nil, read one of
+the projects that have sessions.  Otherwise use the project chosen by
+`project-switch-project', else in a session list the project at point,
+else the project of the current buffer, else read one.  A session list
+with nothing at point stands for the project it is filtered to, if any;
+otherwise read one, as its directory says nothing about what it shows."
+  (let ((chosen project-current-directory-override))
+    (cond
+     (choose
+      (let ((root (agent-shell-deck-workspace--choose-project)))
+        (cons root root)))
+     (chosen
+      (let ((root (or (agent-shell-deck-location-root (agent-shell-deck-location chosen))
+                      (user-error "No project workspace for %s: not in a local project"
+                                  chosen))))
+        (cons root (agent-shell-deck-workspace--start-directory chosen root))))
+     (agent-shell-deck-session-at-point-function
+      (let ((root (if-let* ((group (agent-shell-deck-dashboard--group-at-point)))
+                      (or (car group)
+                          (user-error "Sessions outside any project have no project workspace"))
+                    (or agent-shell-deck-dashboard--root
+                        (agent-shell-deck-workspace--choose-project)))))
+        (cons root root)))
+     ((when-let* ((root (agent-shell-deck-workspace--root-of (current-buffer))))
+        (cons root (agent-shell-deck-workspace--start-directory default-directory root))))
+     (t
+      (let ((root (agent-shell-deck-workspace--choose-project)))
+        (cons root root))))))
 
 ;;;###autoload
-(defun agent-shell-deck-workspace-project (root)
+(defun agent-shell-deck-workspace-project (root &optional directory config)
   "Switch to the workspace tab of the project at ROOT, or back from it.
 Creates the tab on first use, with a sidebar listing the project's
 sessions and its most urgent one.  Its sessions shown through
 agent-shell-deck from any tab then switch to it, though sessions being
-started or restarted are shown where they would be anyway.
+started or restarted are shown where they would be anyway.  With CONFIG
+non-nil, on switching to the tab, start an agent with CONFIG in it, in
+DIRECTORY, by default ROOT.
 
-Interactively, use the project at point in a session list, or read one."
-  (interactive (list (agent-shell-deck-workspace--read-project)))
-  (let ((root (file-name-as-directory (expand-file-name root))))
+Interactively, use the project chosen by `project-switch-project', so
+this command can be one of `project-switch-commands'; else the project
+at point in a session list; else the project of the current buffer;
+else read one of the projects that have sessions.  With a prefix
+argument, always read one.  When switching to a project without
+sessions, first read an agent to start there, in the project.el root of
+the chosen directory: for a linked Git worktree, the worktree, while ROOT
+is its repository."
+  (interactive
+   (pcase-let ((`(,root . ,directory)
+                (agent-shell-deck-workspace--read-project current-prefix-arg)))
+     (list root directory
+           (and (not (eq (car (agent-shell-deck-workspace--tab root)) 'current-tab))
+                (not (agent-shell-deck-workspace--sessions root))
+                (agent-shell-deck-compat-select-config
+                 (format "Start agent in %s: " (abbreviate-file-name directory)))))))
+  (let* ((root (file-name-as-directory (expand-file-name root)))
+         (name (agent-shell-deck-workspace--project-name root)))
     (agent-shell-deck-workspace--open
-     root (format "%s: %s" agent-shell-deck-workspace-tab-name
-                  (agent-shell-deck-workspace--project-name root)))))
+     root (format "%s: %s" agent-shell-deck-workspace-tab-name name))
+    (when (and config (equal (agent-shell-deck-workspace--current-scope) root))
+      (condition-case err
+          (agent-shell-deck--start (or directory root) config nil)
+        (error
+         (user-error "Opened the workspace of %s, but the agent did not start: %s"
+                     name (error-message-string err)))))))
 
 (defun agent-shell-deck-workspace-close ()
   "Close the current workspace tab, or else this frame's main workspace.

@@ -82,6 +82,7 @@ finished a turn before that are not marked.
 | `n` | `agent-shell-deck-new` | Start an agent in a directory |
 | `r` | `agent-shell-deck-resume` | Start an agent and pick an earlier session to resume |
 | `t` | `agent-shell-deck-worktree-new` | Create a worktree and start an agent in it |
+| `p` | `agent-shell-deck-workspace-project` | Switch to the current project's workspace tab, or back |
 
 ## Dashboard
 
@@ -220,11 +221,19 @@ no sidebar and no display changes.
 
 ### Project workspaces
 
-`w` on a project heading or session (in the dashboard or sidebar), or
-`M-x agent-shell-deck-workspace-project`, creates (or switches to) a
-workspace for one project: a tab named "Agents: <project>" whose sidebar
-lists that project's sessions only, and in which new sessions default
-to the project.  Run it again to return to the previous tab.
+`agent-shell-deck-workspace-project` (`w` in a list, `p` in the
+command map) creates (or switches to) a workspace for one project: a
+tab named "Agents: <project>" whose sidebar lists that project's
+sessions only, and in which new sessions default to the project.  Run
+it again to return to the previous tab.  The project is the one chosen
+with `C-x p p` (see below), else the one at point in the dashboard or
+sidebar, else the current buffer's; outside any project, or with
+`C-u`, it is read from the projects that have sessions.  A linked Git
+worktree belongs to its repository's workspace.
+
+Switching to the workspace of a project without sessions asks for an
+agent and starts it in the new tab, in the project root (for a linked
+worktree, the worktree).  `C-g` at that question leaves no tab behind.
 
 Once a project has a workspace in the frame, showing one of its sessions
 through agent-shell-deck switches to that tab, from any tab: `RET` and
@@ -240,6 +249,27 @@ its sidebar.
 
 Workspace tabs are recognized by a tab parameter, not by name, so
 renaming them is fine.
+
+### project.el
+
+Nothing is bound in project.el's maps.  To open a project's workspace
+with `C-x p a`, and from the `C-x p p` menu:
+
+```elisp
+(with-eval-after-load 'project
+  (keymap-set project-prefix-map "a" #'agent-shell-deck-workspace-project)
+  (add-to-list 'project-switch-commands
+               '(agent-shell-deck-workspace-project "Agents") t))
+```
+
+The menu entry takes its key from `project-prefix-map`.  If
+`project-switch-commands` is set to `project-prefix-or-any-command`,
+the first line is all you need (`add-to-list` fails on that value).
+
+`C-x p k` (`project-kill-buffers`) kills the project's agent shells
+and its workspace sidebar too: `agent-shell-mode` derives from
+`comint-mode` and the sidebar from `special-mode`, both matched by
+`project-kill-buffer-conditions` by default.
 
 ## Git worktrees
 

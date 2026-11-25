@@ -18,6 +18,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `agent-shell-deck-send`), queued for agents in a turn.  Idle sessions
   with unsent input at their prompt, and starting ones, are skipped,
   so that input is never merged into the prompt.
+- `agent-shell-deck-workspace-project` (`p` in
+  `agent-shell-deck-command-map`) opens the project chosen with
+  `C-x p p` when run from `project-switch-commands`, else the one at
+  point in a list, else the current buffer's; `C-u` reads one.  The
+  README shows how to bind it in `project-prefix-map`.  Switching to the
+  workspace of a project without sessions asks for an agent and starts
+  it in the new tab.
 
 ### Changed
 

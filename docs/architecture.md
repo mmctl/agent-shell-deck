@@ -209,6 +209,23 @@ zero-delay timer after relevant events, passing fresh session snapshots.
     and declines if the user has left the workspace meanwhile.
   - Outside workspaces, no action is returned and
     `agent-shell-display-action` applies.
+- `agent-shell-deck-workspace-project` takes its project, in order:
+  read (prefix argument); `project-current-directory-override`, which
+  `project-switch-project` binds while running a command of
+  `project-switch-commands`; the heading or session at point in a list
+  (an empty list stands for the project it is filtered to, else reads:
+  its directory says nothing about what it shows); the current buffer's
+  directory; else read.  The scope is the deck's grouping root of that
+  directory (`agent-shell-deck-location`), so a linked worktree opens
+  its repository's workspace.  An agent started for a project without
+  sessions goes to the project.el root of the directory (for a linked
+  worktree, the worktree) if the deck groups that root under the scope,
+  else to the scope's root: project.el merges a submodule into its
+  parent by default, where the deck lists it on its own.  That agent is
+  read before the tab is created and started after it, through the
+  usual start path, so it lands in the new tab's main area.  The deck
+  does not probe a remote directory chosen with `C-x p p` and refuses
+  it, though project.el has contacted the host by then.
 - Other lists mark projects that have a workspace tab in the selected
   frame (`agent-shell-deck-dashboard-heading-marker-function`); the
   marker is refreshed when lists are printed.

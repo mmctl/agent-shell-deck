@@ -547,5 +547,241 @@
                         (agent-shell-deck-test--visible-lines
                          (window-buffer (agent-shell-deck-workspace--sidebar-window))))))))
 
+;;;; project.el
+
+(defmacro agent-shell-deck-test--without-prompts (&rest body)
+  "Run BODY, failing if it reads a project or an agent."
+  (declare (indent 0))
+  `(cl-letf (((symbol-function 'completing-read)
+              (lambda (prompt &rest _) (error "Unexpected prompt: %s" prompt)))
+             ((symbol-function 'agent-shell-deck-compat-select-config)
+              (lambda (prompt) (error "Unexpected prompt: %s" prompt))))
+     ,@body))
+
+(defmacro agent-shell-deck-test--with-project-switch (dir &rest body)
+  "Run BODY with `agent-shell-deck-workspace-project' as the command of
+`project-switch-project', keeping the project list in DIR."
+  (declare (indent 1))
+  `(let ((project-list-file (expand-file-name "projects.eld" ,dir))
+         (project-switch-commands #'agent-shell-deck-workspace-project))
+     ,@body))
+
+(defmacro agent-shell-deck-test--recording-starts (var &rest body)
+  "Run BODY with agent starts faked and recorded in VAR, oldest first.
+Each record is (DIRECTORY CONFIG RESUME TAB-NAME); the agent is chosen
+as `mock'.  Reading a project fails."
+  (declare (indent 1))
+  `(cl-letf (((symbol-function 'completing-read)
+              (lambda (prompt &rest _) (error "Unexpected prompt: %s" prompt)))
+             ((symbol-function 'agent-shell-deck-compat-select-config)
+              (lambda (_prompt) 'mock))
+             ((symbol-function 'agent-shell-deck-compat-start)
+              (cl-function
+               (lambda (&key directory config resume)
+                 (setq ,var (append ,var (list (list directory config resume
+                                                     (agent-shell-deck-test--tab-name)))))
+                 (agent-shell-deck-test--shell "started")))))
+     ,@body))
+
+(defun agent-shell-deck-test--tab-count ()
+  "Return the number of tabs in the selected frame."
+  (length (funcall tab-bar-tabs-function)))
+
+(ert-deftest agent-shell-deck-workspace-test-project-of-current-buffer ()
+  ;; Inside a project, its workspace opens without asking.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (with-temp-buffer
+        (setq default-directory (expand-file-name "billing-service/src/" dir))
+        (make-directory default-directory t)
+        (agent-shell-deck-test--without-prompts
+          (call-interactively #'agent-shell-deck-workspace-project)))
+      (should (equal (agent-shell-deck-test--tab-name) "Agents: billing-service")))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-from-switch-project ()
+  ;; As the command of C-x p p, it opens the project chosen there, not
+  ;; that of the current buffer.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (agent-shell-deck-test--with-project-switch dir
+        (with-temp-buffer
+          (setq default-directory (expand-file-name "agent-shell-deck/" dir))
+          (agent-shell-deck-test--without-prompts
+            (project-switch-project (expand-file-name "billing-service/" dir)))))
+      (should (equal (agent-shell-deck-test--tab-name) "Agents: billing-service")))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-switch-beats-point ()
+  ;; C-x p p from a session list opens the project chosen there, not the
+  ;; one at point.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (agent-shell-deck-workspace)
+      (select-window (agent-shell-deck-workspace--sidebar-window))
+      (agent-shell-deck-test--goto "Claude<2>")
+      (agent-shell-deck-test--with-project-switch dir
+        (agent-shell-deck-test--without-prompts
+          (project-switch-project (expand-file-name "billing-service/" dir))))
+      (should (equal (agent-shell-deck-test--tab-name) "Agents: billing-service")))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-prefix-reads ()
+  ;; With a prefix argument, read the project even inside one.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (with-temp-buffer
+        (setq default-directory (expand-file-name "agent-shell-deck/" dir))
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (_prompt choices &rest _)
+                     (seq-find (lambda (choice) (string-prefix-p "billing-service" choice))
+                               (mapcar #'car choices)))))
+          (let ((current-prefix-arg '(4)))
+            (call-interactively #'agent-shell-deck-workspace-project))))
+      (should (equal (agent-shell-deck-test--tab-name) "Agents: billing-service")))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-empty-list-reads ()
+  ;; In a session list with no project at point (an empty one), read a
+  ;; project rather than use the list's own directory, which says
+  ;; nothing about what is shown.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-workspace)
+      (select-window (agent-shell-deck-workspace--sidebar-window))
+      (setq default-directory (agent-shell-deck-test--repo dir "empty"))
+      (agent-shell-deck-test--without-prompts
+        (should (equal (cadr (should-error (call-interactively
+                                            #'agent-shell-deck-workspace-project)
+                                           :type 'user-error))
+                       "No agent-shell sessions in any project")))
+      (should (equal (agent-shell-deck-test--tab-name) "Agents")))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-of-linked-worktree ()
+  ;; A linked worktree opens the workspace of its repository, which
+  ;; lists the sessions of all its worktrees.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let* ((repo (agent-shell-deck-test--repo dir "repo"))
+             (tree (agent-shell-deck-test--linked-worktree
+                    repo (expand-file-name "repo-worktrees/topic/" dir))))
+        (with-current-buffer (agent-shell-deck-test--shell "s")
+          (setq default-directory repo))
+        (with-temp-buffer
+          (setq default-directory tree)
+          (agent-shell-deck-test--without-prompts
+            (call-interactively #'agent-shell-deck-workspace-project)))
+        (should (equal (agent-shell-deck-workspace--current-scope) repo))))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-remote-switch ()
+  ;; A remote project chosen with C-x p p has no workspace; nothing is
+  ;; probed and no tab is created.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (let ((tabs (agent-shell-deck-test--tab-count)))
+        (with-temp-buffer
+          (setq-local project-current-directory-override "/ssh:deck-test-nohost:/x/")
+          (agent-shell-deck-test--without-prompts
+            (should (string-match-p
+                     "/ssh:deck-test-nohost:/x/: not in a local project"
+                     (cadr (should-error (call-interactively
+                                          #'agent-shell-deck-workspace-project)
+                                         :type 'user-error))))))
+        (should (= (agent-shell-deck-test--tab-count) tabs))))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-without-sessions-starts-agent ()
+  ;; Switching to the workspace of a project without sessions asks for
+  ;; an agent and starts it in the project, in the new tab.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (agent-shell-deck-test--fleet dir)
+      (let ((empty (agent-shell-deck-test--repo dir "empty"))
+            (starts nil))
+        (agent-shell-deck-test--recording-starts starts
+          (agent-shell-deck-test--with-project-switch dir
+            (project-switch-project empty)))
+        (should (equal starts (list (list empty 'mock nil "Agents: empty"))))))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-worktree-starts-agent-there ()
+  ;; An agent for a linked worktree without sessions starts in the
+  ;; worktree, where agent-shell would start it; the workspace is the
+  ;; repository's.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let* ((repo (agent-shell-deck-test--repo dir "repo"))
+             (tree (agent-shell-deck-test--linked-worktree
+                    repo (expand-file-name "repo-worktrees/topic/" dir)))
+             (starts nil))
+        (agent-shell-deck-test--recording-starts starts
+          (agent-shell-deck-test--with-project-switch dir
+            (project-switch-project tree)))
+        (should (equal starts (list (list tree 'mock nil "Agents: repo"))))
+        (should (equal (agent-shell-deck-workspace--current-scope) repo))))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-submodule-starts-agent-there ()
+  ;; project.el merges a submodule into its parent project by default,
+  ;; while the deck lists it on its own.  An agent for a submodule
+  ;; without sessions starts in the submodule, so it shows up in the
+  ;; submodule's workspace.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let* ((super (agent-shell-deck-test--repo dir "super"))
+             (sub (expand-file-name "sub/" super))
+             (starts nil))
+        (agent-shell-deck-test--write (expand-file-name ".git/modules/sub/HEAD" super)
+                                      "ref: refs/heads/main\n")
+        (agent-shell-deck-test--write (expand-file-name ".git" sub)
+                                      "gitdir: ../.git/modules/sub\n")
+        (should (equal (project-root (project-current nil sub)) super))
+        (agent-shell-deck-test--recording-starts starts
+          (agent-shell-deck-test--with-project-switch dir
+            (project-switch-project sub)))
+        (should (equal (agent-shell-deck-workspace--current-scope) sub))
+        (should (equal (mapcar #'car starts) (list sub)))))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-sidebar-without-sessions-switches-back ()
+  ;; The sidebar of a project without sessions has nothing at point, but
+  ;; it is that project's: the command switches back without asking.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let ((empty (agent-shell-deck-test--repo dir "empty")))
+        (agent-shell-deck-test--without-prompts
+          (agent-shell-deck-workspace-project empty)
+          (select-window (agent-shell-deck-workspace--sidebar-window))
+          (call-interactively #'agent-shell-deck-workspace-project))
+        (should-not (agent-shell-deck-workspace-active-p))))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-quit-agent-prompt ()
+  ;; Quitting the agent prompt leaves no tab behind.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let ((empty (agent-shell-deck-test--repo dir "empty"))
+            (tabs (agent-shell-deck-test--tab-count)))
+        (cl-letf (((symbol-function 'agent-shell-deck-compat-select-config)
+                   (lambda (_prompt) (signal 'quit nil))))
+          (with-temp-buffer
+            (setq default-directory empty)
+            (should (eq (condition-case nil
+                            (call-interactively #'agent-shell-deck-workspace-project)
+                          (quit 'quit))
+                        'quit))))
+        (should (= (agent-shell-deck-test--tab-count) tabs))))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-without-sessions-no-prompt ()
+  ;; Called from Lisp, the workspace of a project without sessions opens
+  ;; without asking; run again from its tab, the command switches back
+  ;; without asking either.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let ((empty (agent-shell-deck-test--repo dir "empty")))
+        (agent-shell-deck-test--without-prompts
+          (agent-shell-deck-workspace-project empty)
+          (should (equal (agent-shell-deck-test--tab-name) "Agents: empty"))
+          (with-temp-buffer
+            (setq default-directory empty)
+            (call-interactively #'agent-shell-deck-workspace-project))
+          (should-not (agent-shell-deck-workspace-active-p)))))))
+
 (provide 'agent-shell-deck-workspace-test)
 ;;; agent-shell-deck-workspace-test.el ends here

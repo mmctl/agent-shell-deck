@@ -344,6 +344,20 @@ Only the files location detection reads are written."
                                   (concat "ref: refs/heads/" (or branch "main") "\n"))
     dir))
 
+(defun agent-shell-deck-test--linked-worktree (repo tree &optional branch)
+  "Make TREE a linked worktree of the checkout REPO, on BRANCH; return TREE.
+Only the files location detection reads are written."
+  (let ((gitdir (expand-file-name
+                 (concat ".git/worktrees/" (file-name-nondirectory (directory-file-name tree)) "/")
+                 repo)))
+    (agent-shell-deck-test--write (expand-file-name "HEAD" gitdir)
+                                  (concat "ref: refs/heads/" (or branch "topic") "\n"))
+    (agent-shell-deck-test--write (expand-file-name "commondir" gitdir) "../..\n")
+    ;; As Git writes it: no trailing slash.
+    (agent-shell-deck-test--write (expand-file-name ".git" tree)
+                                  (concat "gitdir: " (directory-file-name gitdir) "\n"))
+    tree))
+
 (ert-deftest agent-shell-deck-test-location-main-worktree ()
   (agent-shell-deck-test--with-dir dir
     (let ((repo (expand-file-name "repo/" dir)))
@@ -358,15 +372,9 @@ Only the files location detection reads are written."
 
 (ert-deftest agent-shell-deck-test-location-linked-worktree ()
   (agent-shell-deck-test--with-dir dir
-    (let ((repo (expand-file-name "repo/" dir))
-          (tree (expand-file-name "repo-worktrees/topic/" dir)))
-      (agent-shell-deck-test--write (expand-file-name ".git/HEAD" repo) "ref: refs/heads/main\n")
-      (agent-shell-deck-test--write (expand-file-name ".git/worktrees/topic/HEAD" repo)
-                                    "ref: refs/heads/topic\n")
-      (agent-shell-deck-test--write (expand-file-name ".git/worktrees/topic/commondir" repo)
-                                    "../..\n")
-      (agent-shell-deck-test--write (expand-file-name ".git" tree)
-                                    (concat "gitdir: " repo ".git/worktrees/topic\n"))
+    (let* ((repo (agent-shell-deck-test--repo dir "repo"))
+           (tree (agent-shell-deck-test--linked-worktree
+                  repo (expand-file-name "repo-worktrees/topic/" dir))))
       (let ((location (agent-shell-deck-location tree)))
         (should (equal (agent-shell-deck-location-root location) repo))
         (should (equal (agent-shell-deck-location-worktree location) tree))
@@ -777,14 +785,9 @@ Read from the header string `tabulated-list' builds, as
     (agent-shell-deck-test--with-dir dir
       (let* ((branch "feature/a-branch-name-longer-than-its-column")
              (repo (agent-shell-deck-test--repo dir "repo"))
-             (tree (expand-file-name "repo-worktrees/topic/" dir))
-             (gitdir (expand-file-name ".git/worktrees/topic/" repo))
+             (tree (agent-shell-deck-test--linked-worktree
+                    repo (expand-file-name "repo-worktrees/topic/" dir) branch))
              (shell (agent-shell-deck-test--shell "s" :title "Work")))
-        (agent-shell-deck-test--write (expand-file-name "HEAD" gitdir)
-                                      (concat "ref: refs/heads/" branch "\n"))
-        (agent-shell-deck-test--write (expand-file-name "commondir" gitdir) "../..\n")
-        (agent-shell-deck-test--write (expand-file-name ".git" tree)
-                                      (concat "gitdir: " gitdir "\n"))
         (with-current-buffer shell
           (setq default-directory tree))
         (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))

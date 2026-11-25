@@ -128,3 +128,45 @@ above.
 - [x] Phase 7 (send prompts)
 - [x] Phase 8 (per-project workspaces)
 - [x] Phase 9 (docs and review)
+
+# project.el integration
+
+Settled 2026-11-25.  Same phase discipline as above.
+
+## Problems
+
+- `agent-shell-deck-workspace-project` ignores the project chosen by
+  `project-switch-project` (`C-x p p`): it reads one of the projects
+  that have sessions, defaulting to the current buffer's, so it cannot
+  serve in `project-switch-commands` and cannot open a project without
+  sessions.
+- From a buffer inside a project it asks anyway, unlike `C-x p`
+  commands, which act on the current project.
+- `agent-shell-deck-command-map` has no key for it.
+
+## Decisions
+
+| # | Decision |
+|---|----------|
+| 22 | The project is, in order: read with a prefix argument; the one chosen by `project-switch-project`; in a session list, the one at point (an empty list stands for the project it is filtered to, else reads); the current buffer's; else read |
+| 23 | The workspace root is the deck's grouping root of the chosen directory (a linked worktree opens its main repository); a new agent starts in the project.el root of that directory if the deck groups it under the workspace root (a linked worktree starts in the worktree), else in the workspace root (a submodule, which project.el merges into its parent) |
+| 24 | Switching interactively to the workspace of a project without sessions asks for an agent first (quitting leaves no tab) and starts it in the new tab.  Programmatic calls never ask |
+| 25 | Nothing is bound in `project-prefix-map` or `project-switch-commands`; the README shows the two lines.  `p` in `agent-shell-deck-command-map` |
+
+## Phases
+
+10. **project.el** -- the project lookup and empty-project start in
+    `agent-shell-deck-workspace-project` (test-first), `p` in the
+    command map, README, CHANGELOG, architecture.
+
+## Risks
+
+- `project-switch-commands` as a single command, which the tests use,
+  is documented for Emacs 30 (NEWS.30) but run on 31.1 only; the README
+  uses the list form.
+- A user `agent-shell-display-action` with `inhibit-same-window` puts
+  the started agent beside the dashboard instead of replacing it.
+
+## Status
+
+- [x] Phase 10 (project.el)

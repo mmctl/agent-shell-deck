@@ -242,6 +242,57 @@ Submitting displays the shell; a shell being looked at is not marked."
       (agent-shell-deck-mode -1)
       (delete-directory directory t))))
 
+(ert-deftest agent-shell-deck-integration-project-workspace-starts-agent ()
+  ;; C-x p p to a project without sessions, with the workspace as the
+  ;; switch command: the chosen agent starts in the project root and
+  ;; fills the main area of the project's new tab, though agent-shell
+  ;; alone would pop up a window for it.
+  (skip-unless (executable-find "python3"))
+  (require 'agent-shell-deck-workspace)
+  (let* ((agent-shell-display-action '(display-buffer-pop-up-window))
+         (agent-shell-deck-notify-function nil)
+         (agent-shell-inhibit-system-sleep nil)
+         (agent-shell-show-welcome-message nil)
+         (shell-maker-prompt-before-killing-buffer nil)
+         (directory (file-name-as-directory (make-temp-file "deck-test-" t)))
+         (project-list-file (expand-file-name "projects.eld" user-emacs-directory))
+         (project-switch-commands #'agent-shell-deck-workspace-project)
+         (tabs (length (funcall tab-bar-tabs-function)))
+         (shell nil))
+    (unwind-protect
+        (progn
+          ;; A Git checkout, as far as project.el and the deck look.
+          (make-directory (expand-file-name ".git" directory))
+          (write-region "ref: refs/heads/main\n" nil (expand-file-name ".git/HEAD" directory))
+          (agent-shell-deck-mode 1)
+          (set-frame-size (selected-frame) 160 50)
+          (cl-letf (((symbol-function 'agent-shell-deck-compat-select-config)
+                     (lambda (_prompt) (agent-shell-deck-test--mock-config))))
+            (project-switch-project directory))
+          (agent-shell-deck-test--wait
+           (lambda ()
+             (setq shell (seq-find (lambda (buffer)
+                                     (equal (buffer-local-value 'default-directory buffer)
+                                            directory))
+                                   (agent-shell-deck-compat-buffers)))))
+          (agent-shell-deck-test--wait
+           (lambda () (eq (agent-shell-deck-test--state shell) 'ready)))
+          (should (equal (agent-shell-deck-workspace--current-scope) directory))
+          (should (equal (mapcar #'window-buffer (agent-shell-deck-workspace--main-windows))
+                         (list shell)))
+          (should (memq shell (mapcar #'agent-shell-deck-session-buffer
+                                      (agent-shell-deck-workspace--sessions directory))))
+          (should (agent-shell-deck-workspace--sidebar-window)))
+      (when (buffer-live-p shell) (kill-buffer shell))
+      (while (> (length (funcall tab-bar-tabs-function)) tabs)
+        (tab-bar-close-tab))
+      (dolist (buffer (buffer-list))
+        (when (provided-mode-derived-p (buffer-local-value 'major-mode buffer)
+                                       'agent-shell-deck-dashboard-mode)
+          (kill-buffer buffer)))
+      (agent-shell-deck-mode -1)
+      (delete-directory directory t))))
+
 ;;;; Sending prompts
 
 (defun agent-shell-deck-test--record-prompts (shell)

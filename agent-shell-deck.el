@@ -1043,6 +1043,7 @@ the command cycles through them."
 
 (declare-function agent-shell-deck "agent-shell-deck-dashboard")
 (declare-function agent-shell-deck-workspace "agent-shell-deck-workspace")
+(declare-function agent-shell-deck-workspace-project "agent-shell-deck-workspace")
 (declare-function agent-shell-deck-worktree-new "agent-shell-deck-worktree")
 
 ;;;###autoload (autoload 'agent-shell-deck-command-map "agent-shell-deck" nil t 'keymap)
@@ -1058,7 +1059,8 @@ Bind it to a key of your choice, for example:
   "r" #'agent-shell-deck-resume
   "j" #'agent-shell-deck-next
   "v" #'agent-shell-deck-visit
-  "t" #'agent-shell-deck-worktree-new)
+  "t" #'agent-shell-deck-worktree-new
+  "p" #'agent-shell-deck-workspace-project)
 
 (provide 'agent-shell-deck)
 ;;; agent-shell-deck.el ends here

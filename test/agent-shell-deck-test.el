@@ -31,7 +31,7 @@
   "Run BODY with the compat layer replaced by the fake."
   (declare (indent 0))
   `(let ((agent-shell-deck-test--fake nil)
-         (agent-shell-deck-notify-function nil)
+         (agent-shell-deck-notifiers nil)
          (agent-shell-deck-update-functions nil))
      (cl-letf (((symbol-function 'agent-shell-deck-compat-buffers)
                 (lambda () (seq-filter #'buffer-live-p
@@ -163,7 +163,7 @@
       (agent-shell-deck-test--event shell 'turn-complete :stop-reason "max_tokens")
       (should (eq (agent-shell-deck-test--state shell) 'unread))
       (should (equal (agent-shell-deck-session-detail (agent-shell-deck-session shell))
-                     "max_tokens")))))
+                     "token limit reached")))))
 
 (ert-deftest agent-shell-deck-test-cancelled-turn-is-not-unread ()
   (agent-shell-deck-test--with-fake
@@ -235,15 +235,216 @@
       (agent-shell-deck-acknowledge-all)
       (should-not (seq-some #'agent-shell-deck-session-attention-p (agent-shell-deck-sessions))))))
 
-(ert-deftest agent-shell-deck-test-notification ()
+;;;; Notifications
+
+(defconst agent-shell-deck-test--kinds
+  '(permission input unread failed exited reminder)
+  "Every notification kind.")
+
+(defvar agent-shell-deck-test--notified nil
+  "Notifications recorded by `agent-shell-deck-test--record', newest first.")
+
+(defun agent-shell-deck-test--record (buffer kind detail)
+  "Record the KIND notification with DETAIL about BUFFER."
+  (push (list buffer kind detail) agent-shell-deck-test--notified))
+
+(defmacro agent-shell-deck-test--with-recorded (&rest body)
+  "Run BODY recording notifications of every kind; return them, oldest first."
+  (declare (indent 0))
+  `(let ((agent-shell-deck-test--notified nil)
+         (agent-shell-deck-notifiers
+          (mapcar (lambda (kind) (list kind #'agent-shell-deck-test--record))
+                  agent-shell-deck-test--kinds)))
+     ,@body
+     (reverse agent-shell-deck-test--notified)))
+
+(defmacro agent-shell-deck-test--with-timers (&rest body)
+  "Run BODY with timers recorded in `timers' instead of started.
+Each entry is (SECONDS FUNCTION . ARGS), newest first."
+  (declare (indent 0))
+  `(let ((timers nil))
+     (cl-letf (((symbol-function 'run-at-time)
+                (lambda (time _repeat function &rest args)
+                  (push (cons time (cons function args)) timers))))
+       ,@body)))
+
+(defun agent-shell-deck-test--fire (timer)
+  "Run the function of TIMER, as recorded by `agent-shell-deck-test--with-timers'."
+  (apply (cadr timer) (cddr timer)))
+
+(ert-deftest agent-shell-deck-test-notification-kinds-and-details ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s"))
+          (agent-shell-deck-mode t))
+      (agent-shell-deck-test--with-timers
+        (should
+         (equal
+          (agent-shell-deck-test--with-recorded
+            (agent-shell-deck-test--event shell 'permission-request :request-id 1
+                                          :tool-call '((:title . "touch file") (:kind . "execute")))
+            (agent-shell-deck-test--event shell 'permission-request :request-id 2
+                                          :tool-call '((:title . "  \n  Edit foo.el \nmore")))
+            (agent-shell-deck-test--event shell 'permission-request :request-id 3)
+            (agent-shell-deck-test--event shell 'elicitation-request :request-id 4
+                                          :message "Which database?\nPick one.")
+            (agent-shell-deck-test--event shell 'elicitation-request :request-id 5 :message "")
+            (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
+            (agent-shell-deck-test--event shell 'turn-complete :stop-reason "max_tokens")
+            (agent-shell-deck-test--event shell 'turn-complete :stop-reason "something_new")
+            (agent-shell-deck-test--event shell 'turn-complete :stop-reason "cancelled")
+            (agent-shell-deck-test--event shell 'error :message "\nrate limited\nretry later")
+            (agent-shell-deck--on-exit shell))
+          `((,shell permission "touch file (execute)")
+            (,shell permission "Edit foo.el")
+            (,shell permission nil)
+            (,shell input "Which database?")
+            (,shell input nil)
+            (,shell unread nil)
+            (,shell unread "token limit reached")
+            (,shell unread "something_new")
+            (,shell failed "rate limited")
+            (,shell exited nil))))))))
+
+(ert-deftest agent-shell-deck-test-notifiers-routed-by-kind ()
   (agent-shell-deck-test--with-fake
     (let* ((shell (agent-shell-deck-test--shell "s"))
            (calls nil)
-           (agent-shell-deck-notify-function (lambda (b text) (push (cons b text) calls))))
-      (agent-shell-deck-test--event shell 'permission-request :request-id 1)
-      (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
-      (should (equal (reverse calls) `((,shell . "permission requested")
-                                       (,shell . "turn complete")))))))
+           (agent-shell-deck-notifiers
+            `((permission ,(lambda (_ kind _) (push (cons 'first kind) calls))
+                          ,(lambda (_ kind _) (push (cons 'second kind) calls))))))
+      (agent-shell-deck-test--with-timers
+        (agent-shell-deck-test--event shell 'permission-request :request-id 1)
+        (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn"))
+      (should (equal (reverse calls) '((first . permission) (second . permission)))))))
+
+(ert-deftest agent-shell-deck-test-watched-session-not-notified ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (cl-letf (((symbol-function 'frame-focus-state) (lambda (&rest _) t)))
+        (save-window-excursion
+          (switch-to-buffer shell)
+          (agent-shell-deck-test--with-timers
+            (should-not
+             (agent-shell-deck-test--with-recorded
+               (agent-shell-deck-test--event shell 'permission-request :request-id 1)
+               (mapc #'agent-shell-deck-test--fire timers)
+               (agent-shell-deck-test--event shell 'error :message "boom")))))))))
+
+(ert-deftest agent-shell-deck-test-notification-text ()
+  (should (equal (agent-shell-deck-notification-text 'permission "touch file (execute)")
+                 "permission requested: touch file (execute)"))
+  (should (equal (agent-shell-deck-notification-text 'unread nil) "turn complete"))
+  (should (equal (agent-shell-deck-notification-text 'reminder "an answer: Which database?")
+                 "still waiting for an answer: Which database?"))
+  (should (equal (agent-shell-deck-notification-text 'reminder nil) "still waiting")))
+
+(ert-deftest agent-shell-deck-test-notify-echo ()
+  (let ((buffer (generate-new-buffer "Claude<2>")))
+    (unwind-protect
+        (should (equal (agent-shell-deck-notify-echo buffer 'failed "boom")
+                       "Claude<2>: failed: boom"))
+      (kill-buffer buffer))))
+
+(ert-deftest agent-shell-deck-test-reminder-while-pending ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s"))
+          (agent-shell-idle-timeout '((permission-request . 7) (elicitation-request . 9))))
+      (agent-shell-deck-test--with-timers
+        (should
+         (equal
+          (agent-shell-deck-test--with-recorded
+            (agent-shell-deck-test--event shell 'permission-request :request-id 1
+                                          :tool-call '((:title . "touch file") (:kind . "execute")))
+            (agent-shell-deck-test--event shell 'elicitation-request :request-id 2
+                                          :message "Which database?")
+            (agent-shell-deck-test--event shell 'permission-request :request-id 3)
+            (mapc #'agent-shell-deck-test--fire (reverse timers)))
+          `((,shell permission "touch file (execute)")
+            (,shell input "Which database?")
+            (,shell permission nil)
+            (,shell reminder "permission: touch file (execute)")
+            (,shell reminder "an answer: Which database?")
+            (,shell reminder "permission"))))
+        (should (equal (mapcar #'car (reverse timers)) '(7 9 7)))))))
+
+(ert-deftest agent-shell-deck-test-no-reminder-once-resolved ()
+  (agent-shell-deck-test--with-fake
+    (let ((answered (agent-shell-deck-test--shell "answered"))
+          (interrupted (agent-shell-deck-test--shell "interrupted"))
+          (killed (agent-shell-deck-test--shell "killed")))
+      (agent-shell-deck-test--with-timers
+        (should-not
+         (seq-filter
+          (lambda (notification) (eq (nth 1 notification) 'reminder))
+          (agent-shell-deck-test--with-recorded
+            (dolist (shell (list answered interrupted killed))
+              (agent-shell-deck-test--event shell 'permission-request :request-id 1))
+            (agent-shell-deck-test--event answered 'permission-response :request-id 1)
+            (agent-shell-deck-test--event interrupted 'turn-complete :stop-reason "cancelled")
+            (kill-buffer killed)
+            (mapc #'agent-shell-deck-test--fire timers))))))))
+
+(ert-deftest agent-shell-deck-test-steered-input-keeps-pending-requests ()
+  ;; Input steered into a turn blocked on a request leaves the request
+  ;; open upstream: it keeps its kind and its reminder.
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--put shell :status 'blocked)
+      (agent-shell-deck-test--with-timers
+        (should
+         (equal
+          (agent-shell-deck-test--with-recorded
+            (agent-shell-deck-test--event shell 'elicitation-request :request-id 1
+                                          :message "Which database?")
+            (agent-shell-deck-test--event shell 'input-submitted :prompt "use sqlite")
+            (should (eq (agent-shell-deck-test--state shell) 'input))
+            (mapc #'agent-shell-deck-test--fire timers))
+          `((,shell input "Which database?")
+            (,shell reminder "an answer: Which database?"))))))))
+
+(ert-deftest agent-shell-deck-test-no-reminder-after-error-or-exit ()
+  (agent-shell-deck-test--with-fake
+    (let ((errored (agent-shell-deck-test--shell "errored"))
+          (exited (agent-shell-deck-test--shell "exited"))
+          (agent-shell-deck-mode t))
+      (agent-shell-deck-test--with-timers
+        (should-not
+         (seq-filter
+          (lambda (notification) (eq (nth 1 notification) 'reminder))
+          (agent-shell-deck-test--with-recorded
+            (dolist (shell (list errored exited))
+              (agent-shell-deck-test--event shell 'permission-request :request-id 1))
+            (agent-shell-deck-test--event errored 'error :message "boom")
+            (agent-shell-deck--on-exit exited)
+            (mapc #'agent-shell-deck-test--fire timers))))))))
+
+(ert-deftest agent-shell-deck-test-reminder-follows-request-not-its-id ()
+  ;; A request answered and followed by another with the same id gets
+  ;; no reminder from the first one's timer.
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--with-timers
+        (should-not
+         (seq-filter
+          (lambda (notification) (eq (nth 1 notification) 'reminder))
+          (agent-shell-deck-test--with-recorded
+            (agent-shell-deck-test--event shell 'permission-request :request-id 1)
+            (let ((first (car timers)))
+              (agent-shell-deck-test--event shell 'permission-response :request-id 1)
+              (agent-shell-deck-test--event shell 'permission-request :request-id 1)
+              (agent-shell-deck-test--fire first)))))))))
+
+(ert-deftest agent-shell-deck-test-no-reminder-after-mode-off ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--with-timers
+        (should-not
+         (seq-filter
+          (lambda (notification) (eq (nth 1 notification) 'reminder))
+          (agent-shell-deck-test--with-recorded
+            (agent-shell-deck-test--event shell 'permission-request :request-id 1)
+            (agent-shell-deck-mode -1)
+            (mapc #'agent-shell-deck-test--fire timers))))))))
 
 (defmacro agent-shell-deck-test--with-failing-notifier (&rest body)
   "Run BODY with a notifier that signals, recording updates and warnings.
@@ -252,8 +453,10 @@ the warning texts reported."
   (declare (indent 0))
   `(let ((updates 0)
          (warnings nil)
-         (agent-shell-deck-notify-function
-          (lambda (&rest _) (error "Notifier broke"))))
+         (agent-shell-deck-notifiers
+          (mapcar (lambda (kind)
+                    (list kind (lambda (&rest _) (error "Notifier broke"))))
+                  agent-shell-deck-test--kinds)))
      (cl-letf (((symbol-function 'agent-shell-deck--schedule-update)
                 (lambda (&rest _) (cl-incf updates)))
                ((symbol-function 'display-warning)

@@ -12,8 +12,8 @@ you, and gives them a place to live.
   project.  Columns fit the window.
 - **Attention tracking**: distinguishes permission requests, agent
   questions, failures, exited agents and unreviewed completions.  Jump to
-  the next session needing you; optional mode-line count and echo-area
-  notifications.
+  the next session needing you; optional mode-line count; notifications
+  routed by kind, with reminders for unanswered requests.
 - **Workspace** (optional): a tab-bar tab with a session sidebar and the
   agents in the main area, one at a time or tiled; also one tab per
   project, for running a fleet of agents per project.
@@ -190,6 +190,49 @@ focused frame) is not marked.  An interrupted turn is not marked.
 `permission` and `question` cannot be acknowledged: they end when answered
 or interrupted.
 
+## Notifications
+
+When a session starts needing you, the deck notifies you, unless you are
+looking at it (its shell or viewport in the selected window of a focused
+frame).  Each notification has a kind, and goes to the functions
+`agent-shell-deck-notifiers` lists for that kind:
+
+| Kind | Sent when | Detail |
+|---|---|---|
+| `permission` | the agent asks for permission to run a tool | the tool call's title and kind |
+| `input` | the agent asks a question | the question's first line |
+| `unread` | a turn completed, unless interrupted | why it stopped, unless it simply finished |
+| `failed` | a request failed | the error's first line |
+| `exited` | the agent process exited | none |
+| `reminder` | a permission request or question is still unanswered | what is awaited |
+
+A reminder is sent once per request, after agent-shell's
+`agent-shell-idle-timeout` seconds (30 by default; it can be set per
+event, with the keys `permission-request` and `elicitation-request`).
+
+By default every kind is shown in the echo area
+(`agent-shell-deck-notify-echo`).  A notifier is called with the shell
+buffer, the kind, and the detail (a string or nil);
+`agent-shell-deck-notification-text` formats the kind and detail as one
+line.  To leave out completed turns and add a notifier of your own, for
+example one using the alert package:
+
+```elisp
+(defun my-agent-alert (buffer kind detail)
+  (alert (agent-shell-deck-notification-text kind detail)
+         :title (buffer-name buffer)))
+
+(setopt agent-shell-deck-notifiers
+        '((permission agent-shell-deck-notify-echo my-agent-alert)
+          (input agent-shell-deck-notify-echo my-agent-alert)
+          (failed agent-shell-deck-notify-echo)
+          (exited agent-shell-deck-notify-echo)
+          (reminder my-agent-alert)))
+```
+
+Setting `agent-shell-deck-notifiers` to nil turns all notifications
+off.  An error in a notifier is reported as a warning naming it.
+
 ## Workspace
 
 `M-x agent-shell-deck-workspace` creates (or switches to) a tab named
@@ -298,7 +341,7 @@ agent in a worktree can read and write anything its process can.
 | Option | Default | Purpose |
 |---|---|---|
 | `agent-shell-deck-acknowledge-on-visit` | `t` | Selecting a session's window acknowledges it |
-| `agent-shell-deck-notify-function` | `agent-shell-deck-notify-echo` | Called when a session starts needing you; `nil` disables |
+| `agent-shell-deck-notifiers` | every kind to the echo area | Notifiers for each kind of notification (see Notifications) |
 | `agent-shell-deck-mode-line` | `t` | Show `Deck:N` in `global-mode-string` |
 | `agent-shell-deck-dashboard-buffer-name` | `"*Agent Deck*"` | Dashboard buffer name |
 | `agent-shell-deck-workspace-tab-name` | `"Agents"` | Workspace tab name |
@@ -332,7 +375,9 @@ To place the indicator yourself (for example in a custom mode line), set
   degrade to empty columns rather than errors.  The check for unsent
   input before sending a prompt also uses an internal; if it stops
   working, `s` sends nothing to idle sessions and says why (busy ones,
-  whose prompt is not touched, still get it queued).
+  whose prompt is not touched, still get it queued).  The tool call and
+  question in notifications are read from event data agent-shell does
+  not document; if it changes, notifications come without them.
 - Remote (TRAMP) directories: listed, but not inspected for Git state,
   and not supported by the worktree commands.  Bare repositories,
   submodules and `--separate-git-dir` checkouts are not supported by the

@@ -25,8 +25,21 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   README shows how to bind it in `project-prefix-map`.  Switching to the
   workspace of a project without sessions asks for an agent and starts
   it in the new tab.
+- Notifications by kind (`permission`, `input`, `unread`, `failed`,
+  `exited`, `reminder`), each routed to its own list of notifiers in
+  `agent-shell-deck-notifiers`.  They name the tool call awaiting
+  permission, the question asked, why a turn stopped, or the error.
+- Reminders for a permission request or question still unanswered after
+  agent-shell's `agent-shell-idle-timeout`.
 
 ### Changed
+
+- `agent-shell-deck-notifiers` replaces `agent-shell-deck-notify-function`.
+  Notifiers are called with the shell buffer, the notification kind and
+  a detail, instead of a buffer and a text.  A setting of the old
+  option is ignored; to turn notifications off, set the new one to nil.
+- Unusual stop reasons are shown as text in the lists
+  (`token limit reached`, `request limit reached`, `refused`).
 
 - Workspace tabs are recognized by a tab parameter instead of their
   name, so they can be renamed.  A workspace tab created by 0.1.0 is
@@ -57,8 +70,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - A failure reason spanning several lines no longer splits its row; its
   first line is shown.
-- An error in the notify function is reported as a warning instead of
-  leaving the dashboard and mode line stale until the next event.
+- An error in a notifier is reported as a warning instead of leaving
+  the dashboard and mode line stale until the next event.
+- Input steered into a session waiting on a question no longer shows it
+  as waiting on permission.
 
 ## [0.1.0] - 2026-11-17
 

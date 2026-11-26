@@ -59,7 +59,7 @@ Submitting displays the shell; a shell being looked at is not marked."
   (declare (indent 1))
   `(progn
      (skip-unless (executable-find "python3"))
-     (let* ((agent-shell-deck-notify-function nil)
+     (let* ((agent-shell-deck-notifiers nil)
             (agent-shell-confirm-interrupt nil)
             (agent-shell-inhibit-system-sleep nil)
             (shell-maker-prompt-before-killing-buffer nil)
@@ -110,9 +110,15 @@ Submitting displays the shell; a shell being looked at is not marked."
 
 (ert-deftest agent-shell-deck-integration-permission ()
   (agent-shell-deck-test--with-shell shell
-    (agent-shell-deck-test--submit shell "permission")
-    (agent-shell-deck-test--wait
-     (lambda () (eq (agent-shell-deck-test--state shell) 'permission)))
+    (let* ((notified nil)
+           (agent-shell-deck-notifiers
+            `((permission ,(lambda (buffer kind detail)
+                             (push (list buffer kind detail) notified))))))
+      (agent-shell-deck-test--submit shell "permission")
+      (agent-shell-deck-test--wait
+       (lambda () (eq (agent-shell-deck-test--state shell) 'permission)))
+      ;; The tool call's title and kind come from upstream's event data.
+      (should (equal notified `((,shell permission "touch file (execute)")))))
     (should (agent-shell-deck-session-attention-p (agent-shell-deck-session shell)))
     (agent-shell-deck-compat-interrupt shell)
     (agent-shell-deck-test--wait
@@ -208,7 +214,7 @@ Submitting displays the shell; a shell being looked at is not marked."
           '(((derived-mode . agent-shell-mode)
              (display-buffer-reuse-window display-buffer-in-direction)
              (direction . right) (dedicated . agent))))
-         (agent-shell-deck-notify-function nil)
+         (agent-shell-deck-notifiers nil)
          (agent-shell-inhibit-system-sleep nil)
          (agent-shell-show-welcome-message nil)
          (shell-maker-prompt-before-killing-buffer nil)
@@ -250,7 +256,7 @@ Submitting displays the shell; a shell being looked at is not marked."
   (skip-unless (executable-find "python3"))
   (require 'agent-shell-deck-workspace)
   (let* ((agent-shell-display-action '(display-buffer-pop-up-window))
-         (agent-shell-deck-notify-function nil)
+         (agent-shell-deck-notifiers nil)
          (agent-shell-inhibit-system-sleep nil)
          (agent-shell-show-welcome-message nil)
          (shell-maker-prompt-before-killing-buffer nil)
@@ -373,7 +379,7 @@ Submitting displays the shell; a shell being looked at is not marked."
   ;; A starting shell would only take the prompt later, after a draft
   ;; typed meanwhile, so it is skipped instead.
   (skip-unless (executable-find "python3"))
-  (let* ((agent-shell-deck-notify-function nil)
+  (let* ((agent-shell-deck-notifiers nil)
          (agent-shell-inhibit-system-sleep nil)
          (shell-maker-prompt-before-killing-buffer nil)
          (agent-shell-show-welcome-message nil)

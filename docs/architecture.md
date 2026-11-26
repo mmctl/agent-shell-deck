@@ -33,15 +33,18 @@ HEAD, 2026-11-13), `acp.el` 0.15.2 and 0.18.2, `shell-maker` 0.97.3 and
 | `agent-shell-busy-submit-default-function` | send a prompt to a shell in a turn | defcustom since 0.77.3; queue (default) or steer; never touches the prompt |
 | `agent-shell-steering-supported-p` | report whether a busy prompt was steered or queued | |
 | `shell-maker-busy` | whether the shell is in a turn | |
+| `agent-shell-idle-timeout` (function) | delay before a reminder | resolves the per-event value of the variable of the same name |
 
-Events consumed (all documented in `agent-shell-subscribe-to`):
-`init-finished`, `prompt-ready`, `session-selected`, `input-submitted`,
-`turn-complete` (`:stop-reason`), `permission-request`,
-`permission-response`, `elicitation-request` / `elicitation-response`,
-`error`, `session-title-changed` (`:title`),
-`config-option-update`, `clean-up`.  `agent-message-chunk` and
+Events consumed: `init-finished`, `prompt-ready`, `session-selected`,
+`input-submitted`, `turn-complete` (`:stop-reason`),
+`permission-request` (`:request-id`, `:tool-call`),
+`permission-response`, `elicitation-request` (`:request-id`,
+`:message`) / `elicitation-response`, `error` (`:message`),
+`session-title-changed` (`:title`), `config-option-update`,
+`clean-up`.  All but the elicitation events are documented in
+`agent-shell-subscribe-to`.  `agent-message-chunk` and
 `tool-call-update` are ignored: they fire per streamed chunk and do not
-change supervision state.
+change supervision state.  `idle` is not used (see section 3a).
 
 ### Private access (all in `agent-shell-deck-compat.el`)
 
@@ -64,6 +67,13 @@ a structural change upstream degrades one column instead of breaking the
 dashboard, and the test suite reports it.  The unsent-input check is
 the exception: it fails closed, because failing open would merge the
 user's draft into a prompt.
+
+### Undocumented event data (in `agent-shell-deck-compat.el`)
+
+| Data | Used for | Failure mode |
+|------|----------|--------------|
+| `:title` and `:kind` of the `:tool-call` in `permission-request` (the key is documented, the tool call's structure is not) | notification detail | notified without detail; the permission integration test fails |
+| `:message` of `elicitation-request` (the event is not documented) | notification detail | notified without detail; no test, the mock agent sends no elicitation |
 
 ### Sending prompts
 
@@ -150,6 +160,42 @@ Known limitations:
   `cancelled` stop reason is shown as `failed`.
 - The "Since" column is the time a session entered its state.  It is an
   absolute time, so it never goes stale between redraws.
+
+## 3a. Notifications
+
+A notification is sent when a session starts needing attention, with a
+kind and a one-line detail:
+
+| Kind | Trigger | Detail |
+|------|---------|--------|
+| `permission` | `permission-request` | tool call title and kind |
+| `input` | `elicitation-request` | first line of the question |
+| `unread` | `unread` mark set | readable stop reason; nil for `end_turn` |
+| `failed` | `failed` mark set by an `error` event | first line of the message |
+| `exited` | process exit | nil |
+| `reminder` | timer, see below | what is awaited |
+
+- Nothing is sent for a watched session (selected window of a focused
+  frame).  `unread` and `failed` follow the mark: no mark, no
+  notification.  The `unread` detail is also the mark detail shown in
+  the lists; the `failed` mark keeps the whole message.
+- `agent-shell-deck-notifiers` maps each kind to a list of functions
+  called with the buffer, the kind and the detail.  Each call is guarded:
+  notifications run inside event handlers, timers and process sentinels,
+  and an error must not skip the rest of the bookkeeping (time in state,
+  scheduled update).  Errors are reported with `display-warning`.
+- Reminders: each permission request or question starts a one-shot
+  timer of `agent-shell-idle-timeout` seconds for its event.  When it
+  fires, a reminder is sent if the pending entry recorded for that
+  request is still in the list (compared by identity, so a later request
+  reusing the id does not count).  The entry is gone once the request is
+  answered, the turn ends or errs, the process exits, the buffer is
+  killed or tracking stops, so timers are never cancelled.  Submitted
+  input leaves it: steering into a blocked turn keeps the request open.
+  Any `error` event clears all entries, since it cannot be tied to a
+  request; an unrelated error while a request waits drops its reminder.  Upstream's
+  `idle` event is not used: any `tool-call-update` cancels it, including
+  updates for other tool calls arriving while the request waits.
 
 ## 4. Modules
 

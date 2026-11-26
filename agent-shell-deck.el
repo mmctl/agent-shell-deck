@@ -70,14 +70,40 @@ window.  When nil, acknowledge with `agent-shell-deck-acknowledge' or by
 submitting new input."
   :type 'boolean)
 
-(defcustom agent-shell-deck-notify-function #'agent-shell-deck-notify-echo
-  "Function called when a session starts needing attention.
-It receives the shell buffer and a short description.  It is not called
-for the session in the selected window of a focused frame.  Set to nil
-to disable notifications."
-  :type '(choice (const :tag "None" nil)
-                 (function-item agent-shell-deck-notify-echo)
-                 function))
+(defcustom agent-shell-deck-notifiers
+  '((permission agent-shell-deck-notify-echo)
+    (input agent-shell-deck-notify-echo)
+    (failed agent-shell-deck-notify-echo)
+    (exited agent-shell-deck-notify-echo)
+    (reminder agent-shell-deck-notify-echo)
+    (unread agent-shell-deck-notify-echo))
+  "Notifiers to call for each kind of notification.
+An alist from a notification kind to a list of functions.  The kinds
+are:
+
+  `permission'  the agent asks for permission to run a tool
+  `input'       the agent asks a question
+  `unread'      a turn completed
+  `failed'      a request failed
+  `exited'      the agent process exited
+  `reminder'    a permission request or question is still unanswered
+                after `agent-shell-idle-timeout' seconds
+
+Each function is called with the shell buffer, the kind, and a one-line
+detail or nil: the tool call, the question, why the turn stopped (nil
+when the agent simply finished), the error, or for `reminder' what is
+awaited.  `agent-shell-deck-notification-text' formats the kind and
+detail as one line.  A kind missing from the alist is not notified.  No
+notification is sent for the session in the selected window of a
+focused frame."
+  :type '(alist :key-type (choice (const :tag "Permission requested" permission)
+                                  (const :tag "Question asked" input)
+                                  (const :tag "Turn completed" unread)
+                                  (const :tag "Request failed" failed)
+                                  (const :tag "Agent exited" exited)
+                                  (const :tag "Still unanswered" reminder))
+                :value-type (repeat (choice (function-item agent-shell-deck-notify-echo)
+                                            function))))
 
 (defcustom agent-shell-deck-mode-line t
   "Whether `agent-shell-deck-mode' shows an attention count.
@@ -363,7 +389,7 @@ to wait on is an agent question; otherwise `permission'."
   "Return snapshots of all live agent shells, most recently used first."
   (mapcar #'agent-shell-deck-session (agent-shell-deck-compat-buffers)))
 
-;;;; Event handling
+;;;; Notifications
 
 (defun agent-shell-deck--watched-p (buffer)
   "Return non-nil if the user is looking at shell BUFFER.
@@ -374,42 +400,104 @@ window's frame has, or may have, input focus."
              buffer)
          (frame-focus-state (window-frame window)))))
 
-(defun agent-shell-deck--notify (buffer text)
-  "Report that BUFFER needs attention because of TEXT.
-An error in the notify function is reported, not raised: it runs from
-event handlers and process sentinels, whose remaining bookkeeping must
-still happen."
-  (when (and agent-shell-deck-notify-function
-             (not (agent-shell-deck--watched-p buffer)))
+(defun agent-shell-deck-notification-text (kind detail)
+  "Return one line describing a notification of KIND with DETAIL.
+KIND and DETAIL are as passed to the functions in
+`agent-shell-deck-notifiers'."
+  (if (eq kind 'reminder)
+      (concat "still waiting" (and detail (concat " for " detail)))
+    (let ((label (pcase kind
+                   ('permission "permission requested")
+                   ('input "agent asks a question")
+                   ('unread "turn complete")
+                   ('failed "failed")
+                   ('exited "agent process exited")
+                   (_ (format "%s" kind)))))
+      (if detail (concat label ": " detail) label))))
+
+(defun agent-shell-deck-notify-echo (buffer kind detail)
+  "Show the KIND notification with DETAIL about shell BUFFER in the echo area."
+  (message "%s: %s" (buffer-name buffer)
+           (agent-shell-deck-notification-text kind detail)))
+
+(defun agent-shell-deck--notify (buffer kind &optional detail)
+  "Send the KIND notification with DETAIL about shell BUFFER.
+Calls the notifiers `agent-shell-deck-notifiers' lists for KIND, unless
+the user is watching BUFFER.  An error in a notifier is reported, not
+raised: this runs from event handlers, timers and process sentinels,
+whose remaining bookkeeping must still happen."
+  (unless (agent-shell-deck--watched-p buffer)
+    (dolist (notifier (alist-get kind agent-shell-deck-notifiers))
+      (condition-case err
+          (funcall notifier buffer kind detail)
+        (error
+         (display-warning
+          'agent-shell-deck
+          (format "Notifier %S failed on `%s' for %s: %s; fix it or remove it \
+from `agent-shell-deck-notifiers'"
+                  notifier kind (buffer-name buffer) (error-message-string err))))))))
+
+(defun agent-shell-deck--first-line (text)
+  "Return the first non-blank line of TEXT, trimmed, or nil if none."
+  (and (stringp text)
+       (car (split-string text "\n" t "[ \t\r]+"))))
+
+(defun agent-shell-deck--stop-reason-text (reason)
+  "Return why a turn stopped with ACP stop REASON, or nil if it just ended."
+  (pcase reason
+    ((or 'nil "end_turn") nil)
+    ("max_tokens" "token limit reached")
+    ("max_turn_requests" "request limit reached")
+    ("refusal" "refused")
+    (_ reason)))
+
+(defun agent-shell-deck--remind (buffer request detail)
+  "Send a reminder about REQUEST of shell BUFFER, if it is still pending.
+REQUEST is the entry of `agent-shell-deck--pending' recorded when the
+request arrived; DETAIL describes what is awaited."
+  (when (and (buffer-live-p buffer)
+             (memq request (buffer-local-value 'agent-shell-deck--pending buffer)))
+    (agent-shell-deck--notify buffer 'reminder detail)))
+
+(defun agent-shell-deck--request (buffer request-id kind detail)
+  "Record the pending request REQUEST-ID of KIND for shell BUFFER.
+KIND is `permission' or `input'; DETAIL describes the request.  Notify
+now, and arrange a reminder after agent-shell's idle timeout for the
+request.  The deck keeps its own timer because agent-shell cancels its
+`idle' event on any tool call update, including updates for other tool
+calls arriving while the request waits."
+  (let ((request (cons request-id kind)))
+    (with-current-buffer buffer
+      (push request agent-shell-deck--pending))
+    (agent-shell-deck--notify buffer kind detail)
     (condition-case err
-        (funcall agent-shell-deck-notify-function buffer text)
+        (run-at-time (agent-shell-deck-compat-idle-timeout
+                      (if (eq kind 'permission) 'permission-request 'elicitation-request))
+                     nil #'agent-shell-deck--remind buffer request
+                     (concat (if (eq kind 'permission) "permission" "an answer")
+                             (and detail (concat ": " detail))))
       (error
        (display-warning
         'agent-shell-deck
-        (format "Notify function %S failed for %s (%s): %s; fix or replace \
-it in `agent-shell-deck-notify-function'"
-                agent-shell-deck-notify-function (buffer-name buffer) text
-                (error-message-string err)))))))
+        (format "Cannot schedule a reminder for %s: %s; check \
+`agent-shell-idle-timeout'"
+                (buffer-name buffer) (error-message-string err)))))))
 
-(defun agent-shell-deck-notify-echo (buffer text)
-  "Show TEXT about shell BUFFER in the echo area."
-  (message "%s: %s" (buffer-name buffer) text))
+;;;; Event handling
 
 (defun agent-shell-deck--set-mark (buffer mark detail)
   "Mark shell BUFFER with MARK and DETAIL, unless the user is watching it.
 A `failed' mark is set regardless, since an error is easy to miss even
 in a visible buffer.  When `agent-shell-deck-acknowledge-on-visit' is
-nil, watching does not count as reviewing, so every mark is set."
+nil, watching does not count as reviewing, so every mark is set.  A mark
+set is notified with MARK as the kind."
   (with-current-buffer buffer
     (when (or (eq mark 'failed)
               (not agent-shell-deck-acknowledge-on-visit)
               (not (agent-shell-deck--watched-p buffer)))
       (setq agent-shell-deck--mark mark
             agent-shell-deck--detail detail)
-      (agent-shell-deck--notify
-       buffer (if (eq mark 'failed)
-                  (concat "failed" (and detail (concat ": " detail)))
-                (concat "turn complete" (and detail (format " (%s)" detail))))))))
+      (agent-shell-deck--notify buffer mark (agent-shell-deck--first-line detail)))))
 
 (defun agent-shell-deck--handle-event (buffer type data)
   "Update the tracking state of shell BUFFER for event TYPE with DATA."
@@ -418,22 +506,28 @@ nil, watching does not count as reviewing, so every mark is set."
       (let ((request-id (map-elt data :request-id))
             (state-change t))
         (pcase type
+          ;; Pending requests stay: input steered into a blocked turn
+          ;; leaves them open upstream.  Input submitted to an idle
+          ;; shell finds none, since the turn's end cleared them.
           ('input-submitted
            (setq agent-shell-deck--mark nil
-                 agent-shell-deck--detail nil
-                 agent-shell-deck--pending nil))
+                 agent-shell-deck--detail nil))
           ('turn-complete
            (setq agent-shell-deck--pending nil)
            (let ((reason (map-elt data :stop-reason)))
              (unless (equal reason "cancelled")
                (agent-shell-deck--set-mark
-                buffer 'unread (unless (equal reason "end_turn") reason)))))
+                buffer 'unread (agent-shell-deck--stop-reason-text reason)))))
           ('permission-request
-           (push (cons request-id 'permission) agent-shell-deck--pending)
-           (agent-shell-deck--notify buffer "permission requested"))
+           (pcase-let ((`(,title . ,tool-kind) (agent-shell-deck-compat-tool-call data)))
+             (agent-shell-deck--request
+              buffer request-id 'permission
+              (when-let* ((title (agent-shell-deck--first-line title)))
+                (if tool-kind (format "%s (%s)" title tool-kind) title)))))
           ('elicitation-request
-           (push (cons request-id 'input) agent-shell-deck--pending)
-           (agent-shell-deck--notify buffer "agent asks a question"))
+           (agent-shell-deck--request
+            buffer request-id 'input
+            (agent-shell-deck--first-line (agent-shell-deck-compat-question data))))
           ((or 'permission-response 'elicitation-response)
            (setq agent-shell-deck--pending
                  (assoc-delete-all request-id agent-shell-deck--pending)))
@@ -459,7 +553,7 @@ nil, watching does not count as reviewing, so every mark is set."
             agent-shell-deck--changed (current-time)
             agent-shell-deck--mark 'failed
             agent-shell-deck--detail "agent process exited"))
-    (agent-shell-deck--notify buffer "agent process exited")
+    (agent-shell-deck--notify buffer 'exited)
     (agent-shell-deck--schedule-update)))
 
 (defun agent-shell-deck--track (&optional buffer)

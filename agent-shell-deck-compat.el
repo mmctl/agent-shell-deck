@@ -42,6 +42,10 @@
 ;; the UI shows as an empty column or an unacknowledged session, rather
 ;; than an error.  The exception is the unsent-input check, which fails
 ;; closed: without it, nothing is sent.
+;;
+;; Two event payloads are read beyond what upstream documents, for the
+;; text of notifications: the tool call of a permission request and the
+;; question of an elicitation request.  Those readers fail soft too.
 
 ;;; Code:
 
@@ -184,6 +188,34 @@ that process object only."
   "Upstream events that can change what agent-shell-deck displays.
 Other events, notably the per-chunk streaming ones, are dropped before
 they reach the rest of the package.")
+
+;; The event payloads below are documented as keys of the event data,
+;; but not their structure (the tool call), or not at all (elicitation
+;; events are missing from the `agent-shell-subscribe-to' docstring).
+;; Both readers return nil when the structure differs.
+
+(defun agent-shell-deck-compat--string (value)
+  "Return VALUE if it is a non-empty string, else nil."
+  (and (stringp value) (not (string-empty-p value)) value))
+
+(defun agent-shell-deck-compat-tool-call (data)
+  "Return the tool call of `permission-request' event DATA as (TITLE . KIND).
+Each is a string or nil.  UNDOCUMENTED: the event's :tool-call is
+documented, its keys are not."
+  (let ((tool-call (ignore-errors (map-elt data :tool-call))))
+    (cons (agent-shell-deck-compat--string (ignore-errors (map-elt tool-call :title)))
+          (agent-shell-deck-compat--string (ignore-errors (map-elt tool-call :kind))))))
+
+(defun agent-shell-deck-compat-question (data)
+  "Return the question of `elicitation-request' event DATA, or nil.
+UNDOCUMENTED: the event and its :message are not documented."
+  (agent-shell-deck-compat--string (ignore-errors (map-elt data :message))))
+
+(defun agent-shell-deck-compat-idle-timeout (event)
+  "Return the seconds agent-shell waits before reporting EVENT as idle.
+EVENT is an event symbol such as `permission-request'; the value comes
+from `agent-shell-idle-timeout'."
+  (agent-shell-idle-timeout :event event))
 
 (defun agent-shell-deck-compat-subscribe (buffer function)
   "Subscribe FUNCTION to the events of shell BUFFER; return a token.

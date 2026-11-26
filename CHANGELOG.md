@@ -72,8 +72,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- A failure reason spanning several lines no longer splits its row; its
-  first non-blank line is shown.
+- A failure reason or session title spanning several lines no longer
+  splits its row or completion candidate; its first non-blank line is
+  shown.
 - An error in a notifier is reported as a warning instead of leaving
   the dashboard and mode line stale until the next event.
 - Input steered into a session waiting on a question no longer shows it

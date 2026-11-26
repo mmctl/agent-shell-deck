@@ -200,11 +200,11 @@ ones given with `agent-shell-deck-rename', are kept whole."
 A session outside any project and without a title shows its directory
 instead, which no heading names."
   (let ((detail (agent-shell-deck--first-line (agent-shell-deck-session-detail session)))
-        (title (agent-shell-deck-session-title session)))
+        (title (agent-shell-deck--first-line (agent-shell-deck-session-title session))))
     (string-join
      (delq nil (list (when detail
                        (propertize detail 'face (agent-shell-deck-dashboard--mark-face session)))
-                     (cond (title (car (split-string title "\n")))
+                     (cond (title)
                            ((not (agent-shell-deck-location-root
                                   (agent-shell-deck-session-location session)))
                             (agent-shell-deck-dashboard--dim

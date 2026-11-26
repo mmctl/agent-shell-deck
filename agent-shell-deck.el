@@ -910,7 +910,8 @@ Set by buffers that list sessions, such as the dashboard.")
               "  "
               (or (agent-shell-deck-location-name (agent-shell-deck-session-location session))
                   (abbreviate-file-name (agent-shell-deck-session-directory session)))
-              (when-let* ((title (agent-shell-deck-session-title session)))
+              (when-let* ((title (agent-shell-deck--first-line
+                                  (agent-shell-deck-session-title session))))
                 (concat "  " (propertize title 'face 'completions-annotations)))))))
 
 (defun agent-shell-deck-read-session (prompt &optional predicate)

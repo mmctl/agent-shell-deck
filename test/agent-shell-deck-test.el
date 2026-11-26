@@ -1661,6 +1661,15 @@ and :send-error makes it signal that reason instead."
                "rate limited  "
                (agent-shell-deck-dashboard--title (agent-shell-deck-session shell)))))))
 
+(ert-deftest agent-shell-deck-test-title-shows-first-non-blank-line ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s" :title "\n  Fix the parser\ndetails")))
+      (let ((session (agent-shell-deck-session shell)))
+        (should (equal (agent-shell-deck-dashboard--title session) "Fix the parser"))
+        (should (string-suffix-p
+                 "  Fix the parser"
+                 (funcall (agent-shell-deck--annotate (list session)) (buffer-name shell))))))))
+
 (ert-deftest agent-shell-deck-test-new-session-defaults-to-heading-project ()
   (agent-shell-deck-test--with-fleet-dashboard
     (agent-shell-deck-test--goto "billing-service (")

@@ -212,7 +212,7 @@ deck.  Same phase discipline as above.
 | 36 | The popup's default action visits the session through `agent-shell-deck--show`, so it switches to the session's workspace tab, and raises that frame |
 | 37 | A popup is closed when its session stops needing attention (acknowledged, answered, new input submitted) or is killed, checked in the coalesced update; all are closed when `agent-shell-deck-mode` is turned off.  A popup the user dismissed is forgotten through `:on-close` |
 | 38 | Urgency `normal` for every kind; `critical` would show through do-not-disturb |
-| 39 | Popup bodies are escaped for markup (`&`, `<`, `>`) |
+| 39 | Popup bodies are escaped for markup (`&`, `<`, `>`) when the server announces `body-markup` |
 | 40 | No alert.el dependency.  The README documents the notifier signature for other backends |
 
 Private access added (fail soft: the notification is sent without a
@@ -299,4 +299,4 @@ Emacs daemon with a GUI frame:
 
 - [x] Phase 11 (notifier errors)
 - [x] Phase 12 (kinds and routing)
-- [ ] Phase 13 (desktop)
+- [x] Phase 13 (desktop)

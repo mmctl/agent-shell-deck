@@ -446,6 +446,170 @@ Each entry is (SECONDS FUNCTION . ARGS), newest first."
             (agent-shell-deck-mode -1)
             (mapc #'agent-shell-deck-test--fire timers))))))))
 
+;;;; Desktop notifications
+
+(defmacro agent-shell-deck-test--with-desktop (&rest body)
+  "Run BODY with the D-Bus notification service replaced by a recorder.
+BODY sees `popups', entries (ID . PARAMS) newest first, `closed', the
+ids closed, and `capabilities', the server's capabilities.  Every kind
+is routed to `agent-shell-deck-notify-desktop'."
+  (declare (indent 0))
+  `(let ((popups nil)
+         (closed nil)
+         (next-id 0)
+         (capabilities '(:actions :body :body-markup))
+         (agent-shell-deck--desktop-notifications nil)
+         (agent-shell-deck-notify-desktop-unfocused-only t)
+         (agent-shell-deck-notifiers
+          (mapcar (lambda (kind) (list kind #'agent-shell-deck-notify-desktop))
+                  agent-shell-deck-test--kinds)))
+     (skip-unless (require 'notifications nil t))
+     (cl-letf (((symbol-function 'notifications-notify)
+                (lambda (&rest params)
+                  (let ((id (or (plist-get params :replaces-id) (cl-incf next-id))))
+                    (push (cons id params) popups)
+                    id)))
+               ((symbol-function 'notifications-close-notification)
+                (lambda (id &rest _) (push id closed)))
+               ((symbol-function 'notifications-get-capabilities)
+                (lambda (&rest _) capabilities)))
+       ,@body)))
+
+(ert-deftest agent-shell-deck-test-desktop-only-while-unfocused ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s"))
+          (focus nil))
+      (agent-shell-deck-test--with-desktop
+        (cl-letf (((symbol-function 'frame-focus-state) (lambda (&rest _) focus)))
+          (agent-shell-deck-test--with-timers
+            (agent-shell-deck-test--event shell 'permission-request :request-id 1)
+            (should (= (length popups) 1))
+            (setq focus 'unknown)
+            (agent-shell-deck-test--event shell 'permission-request :request-id 2)
+            (should (= (length popups) 2))
+            (setq focus t)
+            (agent-shell-deck-test--event shell 'permission-request :request-id 3)
+            (should (= (length popups) 2))
+            (let ((agent-shell-deck-notify-desktop-unfocused-only nil))
+              (agent-shell-deck-test--event shell 'permission-request :request-id 4))
+            (should (= (length popups) 3))))))))
+
+(ert-deftest agent-shell-deck-test-desktop-one-popup-per-session ()
+  (agent-shell-deck-test--with-fake
+    (let ((a (agent-shell-deck-test--shell "a"))
+          (b (agent-shell-deck-test--shell "b")))
+      (agent-shell-deck-test--with-desktop
+        (agent-shell-deck-test--with-timers
+          (agent-shell-deck-test--event a 'permission-request :request-id 1)
+          (agent-shell-deck-test--event a 'error :message "boom")
+          (agent-shell-deck-test--event b 'permission-request :request-id 1))
+        (should (equal (mapcar #'car (reverse popups)) '(1 1 2)))
+        (should-not (plist-get (cdr (car (last popups))) :replaces-id))
+        (should (eql (plist-get (cdr (nth 1 popups)) :replaces-id) 1))
+        (let ((params (cdr (nth 1 popups))))
+          (should (equal (plist-get params :title) (buffer-name a)))
+          (should (equal (plist-get params :body) "failed: boom"))
+          (should (eq (plist-get params :urgency) 'normal)))))))
+
+(ert-deftest agent-shell-deck-test-desktop-escapes-markup ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--with-desktop
+        (agent-shell-deck-test--event shell 'error :message "<b>x</b> & y")
+        (should (equal (plist-get (cdar popups) :body)
+                       "failed: &lt;b&gt;x&lt;/b&gt; &amp; y"))
+        ;; A server without markup shows the text as it is.
+        (setq capabilities '(:body))
+        (agent-shell-deck-test--event shell 'error :message "<b>x</b> & y")
+        (should (equal (plist-get (cdar popups) :body) "failed: <b>x</b> & y"))))))
+
+(ert-deftest agent-shell-deck-test-desktop-closed-when-attention-ends ()
+  (agent-shell-deck-test--with-fake
+    (let ((answered (agent-shell-deck-test--shell "answered"))
+          (acknowledged (agent-shell-deck-test--shell "acknowledged"))
+          (killed (agent-shell-deck-test--shell "killed"))
+          (waiting (agent-shell-deck-test--shell "waiting")))
+      (agent-shell-deck-test--with-desktop
+        (agent-shell-deck-test--with-timers
+          (dolist (shell (list answered killed waiting))
+            (agent-shell-deck-test--put shell :status 'blocked)
+            (agent-shell-deck-test--event shell 'permission-request :request-id 1))
+          (agent-shell-deck-test--event acknowledged 'turn-complete :stop-reason "end_turn")
+          (agent-shell-deck--run-update)
+          (should-not closed)
+          (agent-shell-deck-test--put answered :status 'busy)
+          (agent-shell-deck-test--event answered 'permission-response :request-id 1)
+          (agent-shell-deck-acknowledge (list acknowledged))
+          (kill-buffer killed)
+          (agent-shell-deck--run-update)
+          ;; Ids follow the order the popups were shown in.
+          (should (equal (sort closed #'<) '(1 2 4)))
+          (should (equal (mapcar #'car agent-shell-deck--desktop-notifications)
+                         (list waiting)))
+          (agent-shell-deck-mode -1)
+          (should (equal (sort closed #'<) '(1 2 3 4)))
+          (should-not agent-shell-deck--desktop-notifications))))))
+
+(ert-deftest agent-shell-deck-test-desktop-failed-popup-not-recorded ()
+  ;; notifications.el reports a D-Bus failure itself and returns nil.
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--with-desktop
+        (cl-letf (((symbol-function 'notifications-notify) #'ignore))
+          (agent-shell-deck-test--event shell 'error :message "boom"))
+        (should-not agent-shell-deck--desktop-notifications)
+        (agent-shell-deck-acknowledge (list shell))
+        (agent-shell-deck--run-update)
+        (should-not closed)))))
+
+(ert-deftest agent-shell-deck-test-desktop-dismissed-popup-forgotten ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--with-desktop
+        (agent-shell-deck-test--event shell 'error :message "one")
+        (funcall (plist-get (cdar popups) :on-close) 1 'dismissed)
+        (agent-shell-deck-test--event shell 'error :message "two")
+        (should-not (plist-get (cdar popups) :replaces-id))
+        (should (equal (mapcar #'car popups) '(2 1)))))))
+
+(ert-deftest agent-shell-deck-test-desktop-action-visits-session ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s"))
+          (messages nil))
+      (agent-shell-deck-test--with-desktop
+        (agent-shell-deck-test--event shell 'error :message "boom")
+        (let ((visit (plist-get (cdar popups) :on-action)))
+          (save-window-excursion
+            (switch-to-buffer "*deck-test-other*")
+            ;; Batch Emacs has only the initial frame, which cannot show it.
+            (cl-letf (((symbol-function 'message)
+                       (lambda (format &rest args) (push (apply #'format format args) messages))))
+              (funcall visit 1 "default"))
+            (should (string-match-p "No Emacs frame" (car messages)))
+            (should-not (eq (window-buffer) shell))
+            (cl-letf (((symbol-function 'terminal-name) (lambda (&rest _) "x11"))
+                      ((symbol-function 'select-frame-set-input-focus) #'ignore))
+              (funcall visit 1 "default"))
+            (should (eq (window-buffer) shell))))))))
+
+(ert-deftest agent-shell-deck-test-desktop-in-default-routing-with-dbus-only ()
+  ;; `featurep' does not see a let-binding of `features' for built-in
+  ;; features, so the build's D-Bus support is faked through it.
+  (let ((standard (car (get 'agent-shell-deck-notifiers 'standard-value)))
+        (dbus nil))
+    (cl-letf (((symbol-function 'featurep)
+               (let ((featurep (symbol-function 'featurep)))
+                 (lambda (feature &rest args)
+                   (if (eq feature 'dbusbind) dbus (apply featurep feature args))))))
+      (setq dbus t)
+      (let ((notifiers (eval standard t)))
+        (should (memq 'agent-shell-deck-notify-desktop (alist-get 'permission notifiers)))
+        (should (memq 'agent-shell-deck-notify-desktop (alist-get 'reminder notifiers)))
+        (should (equal (alist-get 'unread notifiers) '(agent-shell-deck-notify-echo))))
+      (setq dbus nil)
+      (should-not (seq-some (lambda (entry) (memq 'agent-shell-deck-notify-desktop entry))
+                            (eval standard t))))))
+
 (defmacro agent-shell-deck-test--with-failing-notifier (&rest body)
   "Run BODY with a notifier that signals, recording updates and warnings.
 BODY sees `updates', the number of scheduled updates, and `warnings',

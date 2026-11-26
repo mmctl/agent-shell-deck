@@ -124,6 +124,32 @@ Submitting displays the shell; a shell being looked at is not marked."
     (agent-shell-deck-test--wait
      (lambda () (eq (agent-shell-deck-test--state shell) 'ready)))))
 
+(ert-deftest agent-shell-deck-integration-desktop-popup-lifetime ()
+  ;; The popup must outlive the update that follows the request (upstream
+  ;; reports `blocked' by then) and go once the request is cancelled.
+  (skip-unless (require 'notifications nil t))
+  (agent-shell-deck-test--with-shell shell
+    (let ((shown nil)
+          (closed nil)
+          (agent-shell-deck--desktop-notifications nil)
+          (agent-shell-deck-notifiers '((permission agent-shell-deck-notify-desktop))))
+      (cl-letf (((symbol-function 'notifications-notify)
+                 (lambda (&rest _) (push 7 shown) 7))
+                ((symbol-function 'notifications-close-notification)
+                 (lambda (id &rest _) (push id closed)))
+                ((symbol-function 'notifications-get-capabilities) #'ignore))
+        (agent-shell-deck-test--submit shell "permission")
+        (agent-shell-deck-test--wait
+         (lambda () (eq (agent-shell-deck-test--state shell) 'permission)))
+        (agent-shell-deck--run-update)
+        (should (equal shown '(7)))
+        (should-not closed)
+        (agent-shell-deck-compat-interrupt shell)
+        (agent-shell-deck-test--wait
+         (lambda () (eq (agent-shell-deck-test--state shell) 'ready)))
+        (agent-shell-deck--run-update)
+        (should (equal closed '(7)))))))
+
 (ert-deftest agent-shell-deck-integration-interrupt-is-not-unread ()
   (agent-shell-deck-test--with-shell shell
     (agent-shell-deck-test--submit shell "slow")

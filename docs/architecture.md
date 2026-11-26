@@ -193,9 +193,24 @@ kind and a one-line detail:
   killed or tracking stops, so timers are never cancelled.  Submitted
   input leaves it: steering into a blocked turn keeps the request open.
   Any `error` event clears all entries, since it cannot be tied to a
-  request; an unrelated error while a request waits drops its reminder.  Upstream's
-  `idle` event is not used: any `tool-call-update` cancels it, including
-  updates for other tool calls arriving while the request waits.
+  request; an unrelated error while a request waits drops its reminder.
+  Upstream's `idle` event is not used: any `tool-call-update` cancels
+  it, including updates for other tool calls arriving while the request
+  waits.
+- Desktop (`agent-shell-deck-notify-desktop`): `notifications-notify`,
+  loaded on first use; in the default routing only when Emacs has
+  `dbusbind`.  Skipped while a frame's `frame-focus-state` is `t`
+  (`unknown` counts as unfocused), unless
+  `agent-shell-deck-notify-desktop-unfocused-only` is nil.  The shown id
+  per buffer is kept in `agent-shell-deck--desktop-notifications` and
+  passed as `:replaces-id`.  The coalesced update closes the
+  notifications of sessions not needing attention (or no longer
+  listed), so acknowledgement, answers, input and kills need no hooks of
+  their own; turning the mode off closes all.  `:on-close` forgets an id
+  the user dismissed.  The click action uses the selected frame, or
+  another visible frame not on the daemon's initial terminal, and shows
+  the session through the deck's display routing.  The body is escaped
+  when the server announces `body-markup`.  Urgency is `normal`.
 
 ## 4. Modules
 

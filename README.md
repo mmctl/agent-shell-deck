@@ -211,7 +211,23 @@ A reminder is sent once per request, after agent-shell's
 event, with the keys `permission-request` and `elicitation-request`).
 
 By default every kind is shown in the echo area
-(`agent-shell-deck-notify-echo`).  A notifier is called with the shell
+(`agent-shell-deck-notify-echo`), and every kind but `unread` also as a
+desktop notification (`agent-shell-deck-notify-desktop`) when Emacs is
+built with D-Bus support.
+
+Desktop notifications use the freedesktop notification service, as most
+Linux desktops provide it:
+
+- They appear only while no Emacs frame has focus; set
+  `agent-shell-deck-notify-desktop-unfocused-only` to nil to see them
+  always.
+- A session has at most one: a new one replaces the previous.
+- Clicking one shows the session, switching to its project workspace
+  tab, and raises the frame.
+- It is withdrawn once the session no longer needs you: acknowledged,
+  answered, or killed, or when `agent-shell-deck-mode` is turned off.
+
+A notifier is called with the shell
 buffer, the kind, and the detail (a string or nil);
 `agent-shell-deck-notification-text` formats the kind and detail as one
 line.  To leave out completed turns and add a notifier of your own, for
@@ -341,7 +357,8 @@ agent in a worktree can read and write anything its process can.
 | Option | Default | Purpose |
 |---|---|---|
 | `agent-shell-deck-acknowledge-on-visit` | `t` | Selecting a session's window acknowledges it |
-| `agent-shell-deck-notifiers` | every kind to the echo area | Notifiers for each kind of notification (see Notifications) |
+| `agent-shell-deck-notifiers` | echo area; desktop for all but `unread` | Notifiers for each kind of notification (see Notifications) |
+| `agent-shell-deck-notify-desktop-unfocused-only` | `t` | Desktop notifications only while Emacs has no focus |
 | `agent-shell-deck-mode-line` | `t` | Show `Deck:N` in `global-mode-string` |
 | `agent-shell-deck-dashboard-buffer-name` | `"*Agent Deck*"` | Dashboard buffer name |
 | `agent-shell-deck-workspace-tab-name` | `"Agents"` | Workspace tab name |
@@ -390,7 +407,12 @@ To place the indicator yourself (for example in a custom mode line), set
   switches, renames and `tab-bar-undo-close-tab` on Emacs 31.1; Emacs
   30.1 was not tested.
 - Multiple frames and GUI focus handling are not covered by the automated
-  tests.
+  tests, nor are desktop notifications against a real notification
+  server.  On Wayland, clicking a notification may show the session
+  without raising the Emacs frame: Emacs does not pass on the activation
+  token the compositor requires.
+- In a text terminal that does not report focus, Emacs counts as
+  unfocused, so desktop notifications appear while you use it.
 
 ## Compatibility
 

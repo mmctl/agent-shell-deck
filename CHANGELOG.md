@@ -31,6 +31,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   permission, the question asked, why a turn stopped, or the error.
 - Reminders for a permission request or question still unanswered after
   agent-shell's `agent-shell-idle-timeout`.
+- Desktop notifications (`agent-shell-deck-notify-desktop`, freedesktop
+  D-Bus), on by default for every kind but `unread` while Emacs has no
+  focus.  One per session; clicking shows the session; withdrawn once
+  the session no longer needs you.
 
 ### Changed
 

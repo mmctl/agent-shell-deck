@@ -71,12 +71,14 @@ submitting new input."
   :type 'boolean)
 
 (defcustom agent-shell-deck-notifiers
-  '((permission agent-shell-deck-notify-echo)
-    (input agent-shell-deck-notify-echo)
-    (failed agent-shell-deck-notify-echo)
-    (exited agent-shell-deck-notify-echo)
-    (reminder agent-shell-deck-notify-echo)
-    (unread agent-shell-deck-notify-echo))
+  (let ((both (cons 'agent-shell-deck-notify-echo
+                    (and (featurep 'dbusbind) '(agent-shell-deck-notify-desktop)))))
+    `((permission ,@both)
+      (input ,@both)
+      (failed ,@both)
+      (exited ,@both)
+      (reminder ,@both)
+      (unread agent-shell-deck-notify-echo)))
   "Notifiers to call for each kind of notification.
 An alist from a notification kind to a list of functions.  The kinds
 are:
@@ -93,9 +95,13 @@ Each function is called with the shell buffer, the kind, and a one-line
 detail or nil: the tool call, the question, why the turn stopped (nil
 when the agent simply finished), the error, or for `reminder' what is
 awaited.  `agent-shell-deck-notification-text' formats the kind and
-detail as one line.  A kind missing from the alist is not notified.  No
-notification is sent for the session in the selected window of a
-focused frame."
+detail as one line.  A kind missing from the alist is not notified, and
+nil turns notifications off.  No notification is sent for the session
+in the selected window of a focused frame.
+
+By default, every kind is shown in the echo area, and all but `unread'
+also as a desktop notification (`agent-shell-deck-notify-desktop') when
+Emacs has D-Bus support."
   :type '(alist :key-type (choice (const :tag "Permission requested" permission)
                                   (const :tag "Question asked" input)
                                   (const :tag "Turn completed" unread)
@@ -103,7 +109,16 @@ focused frame."
                                   (const :tag "Agent exited" exited)
                                   (const :tag "Still unanswered" reminder))
                 :value-type (repeat (choice (function-item agent-shell-deck-notify-echo)
+                                            (function-item agent-shell-deck-notify-desktop)
                                             function))))
+
+(defcustom agent-shell-deck-notify-desktop-unfocused-only t
+  "Whether desktop notifications are shown only while Emacs has no focus.
+When non-nil, `agent-shell-deck-notify-desktop' shows nothing while an
+Emacs frame has input focus; the echo area and the mode line serve then.
+A frame whose focus Emacs does not know (some text terminals) counts as
+unfocused."
+  :type 'boolean)
 
 (defcustom agent-shell-deck-mode-line t
   "Whether `agent-shell-deck-mode' shows an attention count.
@@ -420,6 +435,100 @@ KIND and DETAIL are as passed to the functions in
   (message "%s: %s" (buffer-name buffer)
            (agent-shell-deck-notification-text kind detail)))
 
+;;;; Desktop notifications
+
+(declare-function notifications-notify "notifications")
+(declare-function notifications-close-notification "notifications")
+(declare-function notifications-get-capabilities "notifications")
+
+(defvar agent-shell-deck--desktop-notifications nil
+  "Alist from shell buffer to the id of its shown desktop notification.")
+
+(defun agent-shell-deck--emacs-focused-p ()
+  "Return non-nil if an Emacs frame is known to have input focus."
+  (seq-some (lambda (frame) (eq (frame-focus-state frame) t)) (frame-list)))
+
+(defun agent-shell-deck--usable-frame-p (frame)
+  "Return non-nil if FRAME can show a session to the user.
+The invisible initial frame of a daemon cannot.  `frame-initial-p' is
+Emacs 31 only, so its terminal name is compared instead."
+  (and (frame-visible-p frame)
+       (not (equal (terminal-name (frame-terminal frame)) "initial_terminal"))))
+
+(defun agent-shell-deck--desktop-visit (buffer)
+  "Show shell BUFFER, from a click on its desktop notification."
+  (let ((frame (seq-find #'agent-shell-deck--usable-frame-p
+                         (cons (selected-frame) (frame-list)))))
+    (cond ((not (buffer-live-p buffer))
+           (message "That agent session no longer exists"))
+          ((not frame)
+           (message "No Emacs frame to show %s in; open one with emacsclient -c"
+                    (buffer-name buffer)))
+          (t (select-frame-set-input-focus frame)
+             (agent-shell-deck--show buffer)))))
+
+(defun agent-shell-deck--desktop-forget (buffer id)
+  "Forget desktop notification ID of shell BUFFER, closed by the user or server."
+  (when (eql (alist-get buffer agent-shell-deck--desktop-notifications) id)
+    (setf (alist-get buffer agent-shell-deck--desktop-notifications nil 'remove) nil)))
+
+(defun agent-shell-deck--escape-markup (text)
+  "Return TEXT with the characters notification markup reserves escaped."
+  (replace-regexp-in-string
+   "[&<>]" (lambda (c) (pcase c ("&" "&amp;") ("<" "&lt;") (_ "&gt;"))) text t t))
+
+(defun agent-shell-deck-notify-desktop (buffer kind detail)
+  "Show the KIND notification with DETAIL about shell BUFFER on the desktop.
+Uses the freedesktop notification service over D-Bus.  Nothing is shown
+while an Emacs frame has focus, if
+`agent-shell-deck-notify-desktop-unfocused-only' is non-nil.  A session
+has at most one notification: a new one replaces it, and it is closed
+once the session no longer needs attention.  Clicking it shows the
+session."
+  (unless (and agent-shell-deck-notify-desktop-unfocused-only
+               (agent-shell-deck--emacs-focused-p))
+    (require 'notifications)
+    (let* ((text (agent-shell-deck-notification-text kind detail))
+           (previous (alist-get buffer agent-shell-deck--desktop-notifications))
+           (id (apply #'notifications-notify
+                      :title (buffer-name buffer)
+                      :body (if (memq :body-markup (notifications-get-capabilities))
+                                (agent-shell-deck--escape-markup text)
+                              text)
+                      :urgency 'normal
+                      :actions '("default" "Visit")
+                      :on-action (lambda (_id _key) (agent-shell-deck--desktop-visit buffer))
+                      :on-close (lambda (id _reason) (agent-shell-deck--desktop-forget buffer id))
+                      (and previous (list :replaces-id previous)))))
+      ;; notifications.el reports a failed call itself and returns nil.
+      (when id
+        (setf (alist-get buffer agent-shell-deck--desktop-notifications) id)))))
+
+(defun agent-shell-deck--desktop-close (buffers)
+  "Close the desktop notifications of BUFFERS, or of all sessions if t."
+  (dolist (entry agent-shell-deck--desktop-notifications)
+    (when (or (eq buffers t) (memq (car entry) buffers))
+      (setq agent-shell-deck--desktop-notifications
+            (delq entry agent-shell-deck--desktop-notifications))
+      (condition-case err
+          (notifications-close-notification (cdr entry))
+        (error
+         (display-warning
+          'agent-shell-deck
+          (format "Cannot close the desktop notification of %s: %s"
+                  (if (buffer-live-p (car entry)) (buffer-name (car entry)) "a killed session")
+                  (error-message-string err))))))))
+
+(defun agent-shell-deck--desktop-retract (sessions)
+  "Close desktop notifications of sessions not needing attention in SESSIONS.
+Sessions missing from SESSIONS were killed."
+  (when agent-shell-deck--desktop-notifications
+    (let ((waiting (mapcar #'agent-shell-deck-session-buffer
+                           (seq-filter #'agent-shell-deck-session-attention-p sessions))))
+      (agent-shell-deck--desktop-close
+       (seq-remove (lambda (buffer) (memq buffer waiting))
+                   (mapcar #'car agent-shell-deck--desktop-notifications))))))
+
 (defun agent-shell-deck--notify (buffer kind &optional detail)
   "Send the KIND notification with DETAIL about shell BUFFER.
 Calls the notifiers `agent-shell-deck-notifiers' lists for KIND, unless
@@ -638,6 +747,7 @@ directory's location be recomputed once it is in use again."
   (let ((sessions (agent-shell-deck-sessions)))
     (agent-shell-deck--prune-location-cache sessions)
     (agent-shell-deck--update-mode-line sessions)
+    (agent-shell-deck--desktop-retract sessions)
     (run-hook-wrapped
      'agent-shell-deck-update-functions
      (lambda (function)
@@ -769,6 +879,7 @@ current.  The dashboard enables this mode when opened."
     (when agent-shell-deck--update-timer
       (cancel-timer agent-shell-deck--update-timer)
       (setq agent-shell-deck--update-timer nil))
+    (agent-shell-deck--desktop-close t)
     (setq agent-shell-deck--mode-line-string nil)
     (force-mode-line-update t)))
 

@@ -375,10 +375,21 @@ window's frame has, or may have, input focus."
          (frame-focus-state (window-frame window)))))
 
 (defun agent-shell-deck--notify (buffer text)
-  "Report that BUFFER needs attention because of TEXT."
+  "Report that BUFFER needs attention because of TEXT.
+An error in the notify function is reported, not raised: it runs from
+event handlers and process sentinels, whose remaining bookkeeping must
+still happen."
   (when (and agent-shell-deck-notify-function
              (not (agent-shell-deck--watched-p buffer)))
-    (funcall agent-shell-deck-notify-function buffer text)))
+    (condition-case err
+        (funcall agent-shell-deck-notify-function buffer text)
+      (error
+       (display-warning
+        'agent-shell-deck
+        (format "Notify function %S failed for %s (%s): %s; fix or replace \
+it in `agent-shell-deck-notify-function'"
+                agent-shell-deck-notify-function (buffer-name buffer) text
+                (error-message-string err)))))))
 
 (defun agent-shell-deck-notify-echo (buffer text)
   "Show TEXT about shell BUFFER in the echo area."

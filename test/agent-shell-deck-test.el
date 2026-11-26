@@ -245,6 +245,43 @@
       (should (equal (reverse calls) `((,shell . "permission requested")
                                        (,shell . "turn complete")))))))
 
+(defmacro agent-shell-deck-test--with-failing-notifier (&rest body)
+  "Run BODY with a notifier that signals, recording updates and warnings.
+BODY sees `updates', the number of scheduled updates, and `warnings',
+the warning texts reported."
+  (declare (indent 0))
+  `(let ((updates 0)
+         (warnings nil)
+         (agent-shell-deck-notify-function
+          (lambda (&rest _) (error "Notifier broke"))))
+     (cl-letf (((symbol-function 'agent-shell-deck--schedule-update)
+                (lambda (&rest _) (cl-incf updates)))
+               ((symbol-function 'display-warning)
+                (lambda (_type message &rest _) (push message warnings))))
+       ,@body)))
+
+(ert-deftest agent-shell-deck-test-failing-notifier-keeps-tracking-current ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--with-failing-notifier
+        (with-current-buffer shell
+          (setq agent-shell-deck--changed 0))
+        (agent-shell-deck-test--event shell 'permission-request :request-id 1)
+        (should (time-less-p 0 (agent-shell-deck-session-changed
+                                (agent-shell-deck-session shell))))
+        (should (= updates 1))
+        (should (string-match-p "Notifier broke" (car warnings)))))))
+
+(ert-deftest agent-shell-deck-test-failing-notifier-on-exit-keeps-tracking-current ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s"))
+          (agent-shell-deck-mode t))
+      (agent-shell-deck-test--with-failing-notifier
+        (agent-shell-deck--on-exit shell)
+        (should (eq (agent-shell-deck-test--state shell) 'exited))
+        (should (= updates 1))
+        (should (string-match-p "Notifier broke" (car warnings)))))))
+
 (ert-deftest agent-shell-deck-test-events-for-killed-buffer-ignored ()
   (agent-shell-deck-test--with-fake
     (let ((shell (agent-shell-deck-test--shell "s")))

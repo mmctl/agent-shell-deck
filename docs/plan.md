@@ -297,6 +297,6 @@ Emacs daemon with a GUI frame:
 
 ## Status
 
-- [ ] Phase 11 (notifier errors)
+- [x] Phase 11 (notifier errors)
 - [ ] Phase 12 (kinds and routing)
 - [ ] Phase 13 (desktop)

@@ -57,6 +57,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - A failure reason spanning several lines no longer splits its row; its
   first line is shown.
+- An error in the notify function is reported as a warning instead of
+  leaving the dashboard and mode line stale until the next event.
 
 ## [0.1.0] - 2026-11-17
 

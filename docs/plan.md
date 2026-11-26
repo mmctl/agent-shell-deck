@@ -170,3 +170,133 @@ Settled 2026-11-25.  Same phase discipline as above.
 ## Status
 
 - [x] Phase 10 (project.el)
+
+# Notifications
+
+Settled 2026-11-26.  Per-kind routing of attention notifications and a
+desktop backend, so agent-shell-attention is not needed next to the
+deck.  Same phase discipline as above.
+
+## Problems
+
+- `agent-shell-deck-notify-function` receives the buffer and a fixed
+  phrase ("permission requested", "turn complete").  Event kinds cannot
+  be told apart without parsing the text, so they cannot be routed.
+- No desktop backend.  Users write their own `notifications-notify`
+  call or keep agent-shell-attention running, which duplicates the
+  mode-line count and echo messages and advises private agent-shell
+  functions.
+- The text omits what upstream reports: the tool call needing
+  permission, the question asked, a readable stop reason.
+- A notifier that signals aborts `agent-shell-deck--handle-event` after
+  the mark is set: `agent-shell-deck--changed` is not updated and no
+  update is scheduled, so lists and the mode line stay stale until the
+  next event.  `agent-shell-deck--on-exit` has the same flaw.
+- Nothing reminds the user of a permission request or question left
+  unanswered.
+
+## Decisions
+
+| # | Decision |
+|---|----------|
+| 26 | Notification kinds: `permission`, `input`, `unread`, `failed`, `exited`, `reminder` |
+| 27 | `agent-shell-deck-notifiers`: alist from kind to a list of notifier functions, each called with BUFFER, KIND and DETAIL (one line, or nil).  A kind absent from the alist is not notified.  Replaces `agent-shell-deck-notify-function`; no alias |
+| 28 | Default routing: `permission`, `input`, `failed`, `exited` and `reminder` to echo and desktop; `unread` to echo only.  The desktop entries are included only when Emacs has D-Bus support (`dbusbind`) |
+| 29 | Built-in notifiers `agent-shell-deck-notify-echo` (new signature) and `agent-shell-deck-notify-desktop`; public `agent-shell-deck-notification-text` (KIND DETAIL) formats the one-line text both use, for user notifiers too |
+| 30 | Watching a session (its shell or viewport in the selected window of a focused frame) suppresses all its notifications, as now |
+| 31 | Each notifier call is guarded; an error is reported with `display-warning` naming the notifier, the kind and the session, and the event handler always finishes |
+| 32 | Details: `permission` the tool call's title and kind; `input` the first line of the question; `unread` a readable stop reason (none for `end_turn`); `failed` the error message.  The `unread` and `failed` details are also the mark detail shown in the lists |
+| 33 | Reminder: one per permission request or question, after `agent-shell-idle-timeout` seconds for its event (upstream's option, read through its public resolver `agent-shell-idle-timeout`), sent only if the request is still pending.  The deck runs its own one-shot timer: upstream's `idle` event is cancelled by any `tool-call-update`, including updates for other tool calls arriving while the request waits |
+| 34 | Desktop notifications use `notifications-notify` (freedesktop D-Bus), loaded on first use.  They are shown only while no Emacs frame has focus (`agent-shell-deck-notify-desktop-unfocused-only`, default t); a frame counts as focused only when `frame-focus-state` returns `t` |
+| 35 | One popup per session: a new one replaces the session's previous one (`:replaces-id`) |
+| 36 | The popup's default action visits the session through `agent-shell-deck--show`, so it switches to the session's workspace tab, and raises that frame |
+| 37 | A popup is closed when its session stops needing attention (acknowledged, answered, new input submitted) or is killed, checked in the coalesced update; all are closed when `agent-shell-deck-mode` is turned off.  A popup the user dismissed is forgotten through `:on-close` |
+| 38 | Urgency `normal` for every kind; `critical` would show through do-not-disturb |
+| 39 | Popup bodies are escaped for markup (`&`, `<`, `>`) |
+| 40 | No alert.el dependency.  The README documents the notifier signature for other backends |
+
+Private access added (fail soft: the notification is sent without a
+detail; recorded in `architecture.md`):
+
+- the tool call's `:title` and `:kind` inside the `:tool-call` value of
+  `permission-request` (the value is documented, its structure is not);
+- `:message` of `elicitation-request` (the event is not listed in the
+  `agent-shell-subscribe-to` docstring).
+
+## Phases
+
+11. **Notifier errors** -- test first: a signalling notifier leaves
+    `agent-shell-deck--changed` current and an update scheduled, for an
+    agent event and for process exit; then guard the call (decision
+    31).  Own commit.
+12. **Kinds and routing** -- decisions 26-33.
+    - `agent-shell-deck.el`: notification section (kinds, text,
+      dispatch, echo notifier, reminder timers); event handler and exit
+      handler send kinds and details; `agent-shell-deck-notify-function`
+      deleted.
+    - `agent-shell-deck-compat.el`: accessors for the tool-call label,
+      the question and the idle timeout.
+    - Tests: routing per kind, absent kind, several notifiers for one
+      kind, watched suppression, detail text for each kind (missing
+      tool-call title, unknown stop reason, multi-line question),
+      reminder sent while pending and not after the answer, for a
+      killed buffer or with the mode off.  `run-at-time` is stubbed to
+      capture the reminder.  Integration: the mock agent's permission
+      request is notified as `touch file (execute)`.
+    - README (options table, notifications section), CHANGELOG,
+      architecture.
+13. **Desktop** -- decisions 34-39 in `agent-shell-deck.el`.
+    - Tests, with `notifications-notify` and
+      `notifications-close-notification` stubbed (external D-Bus
+      service): focus gating with focused, unfocused and `unknown`
+      frames; one id per session reused as `:replaces-id`; closing on
+      acknowledge, answer, input, kill and mode off; forgetting a
+      dismissed popup; the action visits the session; markup escaping;
+      the default routing without `dbusbind`.
+    - README, CHANGELOG, architecture.
+
+Each phase ends with `make compile lint test` (output reported), a
+review pass, fixes, one commit.
+
+## Not verifiable here
+
+The sandbox has no notification server.  To be checked by hand in the
+Emacs daemon with a GUI frame:
+
+- a permission request in an unfocused Emacs shows a popup; with Emacs
+  focused it does not;
+- clicking the popup shows the session and raises its frame (Wayland);
+- answering the request in Emacs withdraws the popup;
+- a second event for the same session replaces the popup instead of
+  stacking.
+
+## Risks
+
+- Raising the frame from a popup click may fail on Wayland:
+  notifications.el ignores the `ActivationToken` signal, so the
+  compositor may refuse the focus change.  The session is still
+  displayed.
+- A TTY frame without focus reporting has focus state `unknown`, which
+  counts as unfocused: popups appear while Emacs is used in that
+  terminal.
+- Without a running notification server every desktop notification
+  fails and is reported (decision 31) until the user removes the
+  desktop notifier from the routing.
+- Servers that ignore `:replaces-id` or actions stack popups or ignore
+  clicks; nothing breaks.
+- Upstream changes to the tool-call structure or the elicitation
+  payload drop the detail; the integration test catches the former,
+  nothing catches the latter (the mock agent sends no elicitation).
+
+## Unsure
+
+- The popup action displays the session from the selected frame.  In a
+  daemon with no client frame that is the invisible initial frame; the
+  plan has the action report that no frame can show the session rather
+  than create one.
+
+## Status
+
+- [ ] Phase 11 (notifier errors)
+- [ ] Phase 12 (kinds and routing)
+- [ ] Phase 13 (desktop)

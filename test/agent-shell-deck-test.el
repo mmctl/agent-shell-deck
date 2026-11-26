@@ -1652,6 +1652,15 @@ and :send-error makes it signal that reason instead."
     (agent-shell-deck-dashboard--print)
     (should (= (length (agent-shell-deck-test--visible-lines (current-buffer))) 6))))
 
+(ert-deftest agent-shell-deck-test-detail-shows-first-non-blank-line ()
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--event shell 'error :message "\n  rate limited\nretry later")
+      ;; The session is in no project, so its directory follows.
+      (should (string-prefix-p
+               "rate limited  "
+               (agent-shell-deck-dashboard--title (agent-shell-deck-session shell)))))))
+
 (ert-deftest agent-shell-deck-test-new-session-defaults-to-heading-project ()
   (agent-shell-deck-test--with-fleet-dashboard
     (agent-shell-deck-test--goto "billing-service (")

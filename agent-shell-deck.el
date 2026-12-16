@@ -183,7 +183,8 @@ every font.")
                (:constructor agent-shell-deck-location--create)
                (:copier nil))
   "Where a session runs: its project and, if any, Git worktree."
-  (root nil :documentation "Project or repository root, or nil.")
+  (root nil :documentation "Project root, or nil.
+For a linked worktree, the root of its repository.")
   (name nil :documentation "Display name of the project, or nil.")
   (gitdir nil :documentation "Git directory of the worktree, or nil.")
   (worktree nil :documentation "Root of the linked worktree, or nil.
@@ -280,14 +281,14 @@ Locations are static per directory; clear with
 
 (defun agent-shell-deck--git-location (directory)
   "Return the Git location of DIRECTORY, or nil outside Git.
-Reads the .git entries directly instead of running git, so building a
-dashboard never starts processes."
+It has the Git directory, and for a linked worktree, the worktree and
+its repository's root and name.  Reads the .git entries directly
+instead of running git, so building a dashboard never starts processes."
   (when-let* ((top (locate-dominating-file directory ".git")))
     (let ((top (file-name-as-directory (expand-file-name top)))
           (dotgit (expand-file-name ".git" top)))
       (if (file-directory-p dotgit)
-          (agent-shell-deck-location--create
-           :root top :name (agent-shell-deck--dir-name top) :gitdir dotgit)
+          (agent-shell-deck-location--create :gitdir dotgit)
         ;; A .git file: linked worktree or submodule.
         (when-let* ((contents (agent-shell-deck--read-file dotgit))
                     ((string-prefix-p "gitdir:" contents))
@@ -303,18 +304,26 @@ dashboard never starts processes."
                 (agent-shell-deck-location--create
                  :root root :name (agent-shell-deck--dir-name root)
                  :gitdir gitdir :worktree top))
-            (agent-shell-deck-location--create
-             :root top :name (agent-shell-deck--dir-name top) :gitdir gitdir)))))))
+            (agent-shell-deck-location--create :gitdir gitdir)))))))
 
 (defun agent-shell-deck--compute-location (directory)
-  "Return the location of DIRECTORY, uncached."
-  (or (unless (file-remote-p directory)
-        (or (agent-shell-deck--git-location directory)
-            (when-let* ((project (project-current nil directory)))
-              (agent-shell-deck-location--create
-               :root (file-name-as-directory (expand-file-name (project-root project)))
-               :name (project-name project)))))
-      (agent-shell-deck-location--create)))
+  "Return the location of DIRECTORY, uncached.
+The project is the one `project-current' finds, so sessions are grouped
+as project.el and its backends group files.  A linked Git worktree,
+which project.el takes for a project of its own, is grouped with its
+repository instead."
+  (if (file-remote-p directory)
+      (agent-shell-deck-location--create)
+    (let* ((location (or (agent-shell-deck--git-location directory)
+                         (agent-shell-deck-location--create)))
+           (project (project-current nil directory))
+           (root (when project
+                   (file-name-as-directory (expand-file-name (project-root project))))))
+      (unless (and root (equal root (agent-shell-deck-location-worktree location)))
+        (setf (agent-shell-deck-location-root location) root
+              (agent-shell-deck-location-name location) (when project
+                                                          (project-name project))))
+      location)))
 
 (defun agent-shell-deck-location (directory)
   "Return the `agent-shell-deck-location' of DIRECTORY.

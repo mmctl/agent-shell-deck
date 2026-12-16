@@ -38,6 +38,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Sessions are grouped by the project project.el finds, instead of by
+  Git repository first.  A backend in `project-find-functions` that
+  claims a directory containing repositories now groups them together,
+  and submodules are grouped under their parent project (per
+  `project-vc-merge-submodules`).  Linked worktrees stay grouped under
+  their repository.
 - `agent-shell-deck-notifiers` replaces `agent-shell-deck-notify-function`.
   Notifiers are called with the shell buffer, the notification kind and
   a detail, instead of a buffer and a text.  A setting of the old

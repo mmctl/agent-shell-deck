@@ -376,18 +376,12 @@ The project of the current buffer is the default."
 
 (defun agent-shell-deck-workspace--start-directory (directory root)
   "Return the directory to start an agent in for DIRECTORY.
-ROOT is the root the deck groups DIRECTORY's sessions under.  Use the
-project.el root of DIRECTORY (for a linked worktree, the worktree) if
-the deck groups it under ROOT too, so that the agent is listed in ROOT's
-workspace; otherwise, as for a submodule that project.el merges into its
-parent, use ROOT."
-  (let ((candidate (when-let* ((project (project-current nil directory)))
-                     (file-name-as-directory (expand-file-name (project-root project))))))
-    (if (and candidate
-             (equal (agent-shell-deck-location-root (agent-shell-deck-location candidate))
-                    root))
-        candidate
-      root)))
+That is the project.el root of DIRECTORY, which for a linked worktree is
+the worktree; ROOT, the root the deck groups DIRECTORY under, if
+project.el finds no project."
+  (if-let* ((project (project-current nil directory)))
+      (file-name-as-directory (expand-file-name (project-root project)))
+    root))
 
 (defun agent-shell-deck-workspace--read-project (&optional choose)
   "Return (ROOT . DIRECTORY) for `agent-shell-deck-workspace-project'.

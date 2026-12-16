@@ -803,6 +803,57 @@ Only the files location detection reads are written."
       (should (agent-shell-deck-location-p location))
       (should-not (agent-shell-deck-location-gitdir location)))))
 
+(ert-deftest agent-shell-deck-test-location-follows-project-find-functions ()
+  ;; A project backend that claims a directory containing repositories,
+  ;; as para.el does for its items, decides the grouping root; Git still
+  ;; supplies the branch and the worktree.
+  (agent-shell-deck-test--with-dir dir
+    (let* ((outer (expand-file-name "item/" dir))
+           (repo (agent-shell-deck-test--repo outer "repo"))
+           (tree (agent-shell-deck-test--linked-worktree
+                  repo (expand-file-name "repo-worktrees/topic/" outer)))
+           (project-find-functions
+            (cons (lambda (d) (when (file-in-directory-p d outer) (cons 'transient outer)))
+                  project-find-functions)))
+      (let ((location (agent-shell-deck-location repo)))
+        (should (equal (agent-shell-deck-location-root location) outer))
+        (should (equal (agent-shell-deck-location-name location) "item"))
+        (should-not (agent-shell-deck-location-worktree location))
+        (should (equal (agent-shell-deck--git-branch (agent-shell-deck-location-gitdir location))
+                       "main")))
+      (let ((location (agent-shell-deck-location tree)))
+        (should (equal (agent-shell-deck-location-root location) outer))
+        (should (equal (agent-shell-deck-location-worktree location) tree))
+        (should (equal (agent-shell-deck--git-branch (agent-shell-deck-location-gitdir location))
+                       "topic"))))))
+
+(ert-deftest agent-shell-deck-test-location-submodule-in-parent ()
+  ;; project.el merges a submodule into its parent by default
+  ;; (`project-vc-merge-submodules'); the deck groups it there too.
+  (agent-shell-deck-test--with-dir dir
+    (let* ((super (agent-shell-deck-test--repo dir "super"))
+           (sub (expand-file-name "sub/" super)))
+      (agent-shell-deck-test--write (expand-file-name ".git/modules/sub/HEAD" super)
+                                    "ref: refs/heads/pinned\n")
+      (agent-shell-deck-test--write (expand-file-name ".git" sub)
+                                    "gitdir: ../.git/modules/sub\n")
+      (let ((location (agent-shell-deck-location sub)))
+        (should (equal (agent-shell-deck-location-root location) super))
+        (should (equal (agent-shell-deck-location-name location) "super"))
+        (should (equal (agent-shell-deck--git-branch (agent-shell-deck-location-gitdir location))
+                       "pinned"))))))
+
+(ert-deftest agent-shell-deck-test-location-git-without-project ()
+  ;; With Git not a project backend, a checkout is no project, but its
+  ;; branch is still shown.
+  (agent-shell-deck-test--with-dir dir
+    (let ((repo (agent-shell-deck-test--repo dir "repo"))
+          (project-find-functions nil))
+      (let ((location (agent-shell-deck-location repo)))
+        (should-not (agent-shell-deck-location-root location))
+        (should (equal (agent-shell-deck--git-branch (agent-shell-deck-location-gitdir location))
+                       "main"))))))
+
 ;;;; Dashboard rendering
 
 (ert-deftest agent-shell-deck-test-dashboard-renders-groups-and-rows ()

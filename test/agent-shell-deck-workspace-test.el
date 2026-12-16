@@ -719,11 +719,10 @@ as `mock'.  Reading a project fails."
         (should (equal starts (list (list tree 'mock nil "Agents: repo"))))
         (should (equal (agent-shell-deck-workspace--current-scope) repo))))))
 
-(ert-deftest agent-shell-deck-workspace-test-project-submodule-starts-agent-there ()
+(ert-deftest agent-shell-deck-workspace-test-project-submodule-opens-parent ()
   ;; project.el merges a submodule into its parent project by default,
-  ;; while the deck lists it on its own.  An agent for a submodule
-  ;; without sessions starts in the submodule, so it shows up in the
-  ;; submodule's workspace.
+  ;; and the deck follows: the submodule opens the parent's workspace,
+  ;; and an agent for it starts in the parent.
   (agent-shell-deck-test--with-workspace
     (agent-shell-deck-test--with-dir dir
       (let* ((super (agent-shell-deck-test--repo dir "super"))
@@ -733,12 +732,29 @@ as `mock'.  Reading a project fails."
                                       "ref: refs/heads/main\n")
         (agent-shell-deck-test--write (expand-file-name ".git" sub)
                                       "gitdir: ../.git/modules/sub\n")
-        (should (equal (project-root (project-current nil sub)) super))
         (agent-shell-deck-test--recording-starts starts
           (agent-shell-deck-test--with-project-switch dir
             (project-switch-project sub)))
-        (should (equal (agent-shell-deck-workspace--current-scope) sub))
-        (should (equal (mapcar #'car starts) (list sub)))))))
+        (should (equal (agent-shell-deck-workspace--current-scope) super))
+        (should (equal (mapcar #'car starts) (list super)))))))
+
+(ert-deftest agent-shell-deck-workspace-test-project-claimed-by-backend ()
+  ;; A project backend claiming a directory with a nested repository,
+  ;; as para.el does for its items, makes the repository open that
+  ;; project's workspace, where an agent for it starts.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let* ((outer (expand-file-name "item/" dir))
+             (repo (agent-shell-deck-test--repo outer "repo"))
+             (project-find-functions
+              (cons (lambda (d) (when (file-in-directory-p d outer) (cons 'transient outer)))
+                    project-find-functions))
+             (starts nil))
+        (agent-shell-deck-test--recording-starts starts
+          (agent-shell-deck-test--with-project-switch dir
+            (project-switch-project repo)))
+        (should (equal (agent-shell-deck-workspace--current-scope) outer))
+        (should (equal (mapcar #'car starts) (list outer)))))))
 
 (ert-deftest agent-shell-deck-workspace-test-project-sidebar-without-sessions-switches-back ()
   ;; The sidebar of a project without sessions has nothing at point, but

@@ -300,3 +300,48 @@ Emacs daemon with a GUI frame:
 - [x] Phase 11 (notifier errors)
 - [x] Phase 12 (kinds and routing)
 - [x] Phase 13 (desktop)
+
+# Grouping by project.el
+
+Settled 2026-12-15.  Same phase discipline as above.
+
+## Problems
+
+- The grouping root came from Git first and project.el only outside
+  Git, so a project backend in `project-find-functions` (such as
+  para.el's, prepended) that claims a directory containing repositories
+  was ignored: each nested repository was its own group and workspace.
+- Submodules were listed on their own, while project.el merges them
+  into their parent by default; `agent-shell-deck-workspace--start-directory`
+  worked around the disagreement.
+
+## Decisions
+
+| # | Decision |
+|---|----------|
+| 40 | The grouping root and name are those of `project-current`.  Git, read from files as before, supplies the Git directory, the branch and the linked worktree only |
+| 41 | Exception: when project.el's root is a linked worktree's top (project.el takes each linked worktree for a project of its own), the root is the worktree's repository, so agents on one repository stay together.  A worktree inside a project that a backend roots higher keeps that root |
+| 42 | Submodules follow `project-vc-merge-submodules`: by default they group under, and open the workspace of, their parent |
+| 43 | A new agent starts in the project.el root of the chosen directory (a linked worktree's own top), else the workspace root |
+
+## Phases
+
+14. **project.el grouping** -- test first: a backend claiming a
+    directory with a nested repository and worktree; a submodule; Git
+    without a project backend; the workspace of each.  Then
+    `agent-shell-deck--compute-location`, the start directory,
+    architecture, README, CHANGELOG.
+
+## Risks
+
+- Location lookup now runs every `project-find-functions` entry once
+  per new directory (cached).  project.el's VC backend and para.el's
+  finder only read the file system (no processes started in a probe
+  with both); a user backend that runs processes would run them inside
+  the update timer.
+- Changing project backends at runtime takes effect after
+  `agent-shell-deck-refresh`, as any other location change.
+
+## Status
+
+- [x] Phase 14 (project.el grouping)

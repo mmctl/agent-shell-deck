@@ -137,8 +137,10 @@ dashboard and the workspace sidebar have their own.
 
 Sessions are grouped by project, projects sorted by name, and sorted by
 urgency within a project.  Each heading shows the number of sessions
-and how many need you.  Sessions in linked worktrees are grouped under
-their repository, so all agents on one repository appear together.
+and how many need you.  The project is the one project.el finds, so
+backends in `project-find-functions` and `project-vc-merge-submodules`
+apply.  Sessions in linked worktrees are grouped under their
+repository, so all agents on one repository appear together.
 Sessions outside any project are grouped under "No project".  Two
 projects with the same name are shown by their full directory.
 

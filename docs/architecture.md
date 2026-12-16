@@ -280,9 +280,7 @@ zero-delay timer after relevant events, passing fresh session snapshots.
   directory (`agent-shell-deck-location`), so a linked worktree opens
   its repository's workspace.  An agent started for a project without
   sessions goes to the project.el root of the directory (for a linked
-  worktree, the worktree) if the deck groups that root under the scope,
-  else to the scope's root: project.el merges a submodule into its
-  parent by default, where the deck lists it on its own.  That agent is
+  worktree, the worktree), else to the scope's root.  That agent is
   read before the tab is created and started after it, through the
   usual start path, so it lands in the new tab's main area.  The deck
   does not probe a remote directory chosen with `C-x p p` and refuses
@@ -307,6 +305,14 @@ zero-delay timer after relevant events, passing fresh session snapshots.
 
 ## 5a. Dashboard layout and selection
 
+- Sessions are grouped by the root of `project-current` for their
+  directory, so a backend in `project-find-functions` (para.el's, for
+  instance) decides the grouping as it does for `C-x p` commands, and
+  submodules follow `project-vc-merge-submodules`.  One exception: a
+  linked worktree, which project.el takes for a project of its own, is
+  grouped under its repository.  Git state (directory, branch, linked
+  worktree) is read from the `.git` entries, never by running git.
+  Locations are cached per directory; remote directories get none.
 - Columns are computed at every print for the narrowest window showing
   the list (`window-max-chars-per-line`), and recomputed from
   buffer-local `window-size-change-functions` and
@@ -345,9 +351,9 @@ zero-delay timer after relevant events, passing fresh session snapshots.
 - Git is run with an argument list, stdout and stderr kept apart, and
   `GIT_DIR`/`GIT_WORK_TREE` cleared.
 - Not supported (user error): remote (TRAMP) directories, bare
-  repositories, submodules and `--separate-git-dir` layouts.  The
-  dashboard's file-based location detection may show such checkouts
-  under the Git directory's name.
+  repositories, submodules and `--separate-git-dir` layouts.  The lists
+  group a linked worktree of a bare repository under the bare
+  repository's directory.
 - Worktrees separate source trees.  They are not a security boundary.
 
 ## 7. Requirements

@@ -189,7 +189,12 @@ BASE is invalid, or Git refuses."
 
 (defun agent-shell-deck-worktree--read-args ()
   "Read the arguments of `agent-shell-deck-worktree-new'."
-  (let* ((directory (agent-shell-deck--default-directory))
+  (let* ((directory
+          ;; The session's own directory: its project may enclose the
+          ;; repository, or contain several.
+          (if-let* ((buffer (agent-shell-deck--session-at-point)))
+              (agent-shell-deck-session-directory (agent-shell-deck-session buffer))
+            (agent-shell-deck--default-directory)))
          (root (agent-shell-deck-worktree--main-root directory))
          (_ (unless (eq 0 (car (agent-shell-deck-worktree--git
                                 root "rev-parse" "--verify" "--quiet" "HEAD")))
@@ -306,13 +311,14 @@ Interactively, PATH is the worktree of the session at point, or read."
 ;;;###autoload
 (defun agent-shell-deck-worktree-status (buffer)
   "Show the version-control status of session BUFFER's checkout.
+The checkout is the Git working tree containing the session's
+directory, which may be a submodule or lie inside a larger project.
 Uses Magit when it is installed, otherwise `vc-dir'."
   (interactive (list (agent-shell-deck--session-dwim "Status of session: ")))
-  (let* ((session (agent-shell-deck-session buffer))
-         (location (agent-shell-deck-session-location session))
-         (directory (or (agent-shell-deck-location-worktree location)
-                        (agent-shell-deck-location-root location)
-                        (agent-shell-deck-session-directory session))))
+  (let* ((session-directory (agent-shell-deck-session-directory
+                             (agent-shell-deck-session buffer)))
+         (directory (or (locate-dominating-file session-directory ".git")
+                        session-directory)))
     (if (require 'magit nil t)
         (magit-status-setup-buffer directory)
       (vc-dir directory))))

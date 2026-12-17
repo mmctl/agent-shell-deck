@@ -292,5 +292,62 @@
                                        "refs/remotes/origin/feature")
     (should (equal (agent-shell-deck-worktree--branches repo t) '("feature")))))
 
+(defun agent-shell-deck-test--status-directory (buffer)
+  "Return the directory `agent-shell-deck-worktree-status' opens for BUFFER."
+  (let (opened)
+    (cl-letf (((symbol-function 'magit-status-setup-buffer) (lambda (d) (setq opened d)))
+              ((symbol-function 'vc-dir) (lambda (d &rest _) (setq opened d))))
+      (agent-shell-deck-worktree-status buffer))
+    opened))
+
+(ert-deftest agent-shell-deck-worktree-test-status-opens-checkout ()
+  ;; The session's Git checkout, not the project grouping it: a backend
+  ;; may claim a directory containing repositories, and a submodule is
+  ;; grouped under its parent.
+  (agent-shell-deck-test--with-dir dir
+    (agent-shell-deck-test--with-fake
+      (let* ((outer (expand-file-name "item/" dir))
+             (repo (agent-shell-deck-test--repo outer "repo"))
+             (sub (expand-file-name "sub/" repo))
+             (tree (agent-shell-deck-test--linked-worktree
+                    repo (expand-file-name "repo-worktrees/topic/" outer)))
+             (project-find-functions
+              (cons (lambda (d) (when (file-in-directory-p d outer) (cons 'transient outer)))
+                    project-find-functions))
+             (shell (agent-shell-deck-test--shell "s")))
+        (agent-shell-deck-test--write (expand-file-name ".git/modules/sub/HEAD" repo)
+                                      "ref: refs/heads/pinned\n")
+        (agent-shell-deck-test--write (expand-file-name ".git" sub)
+                                      "gitdir: ../.git/modules/sub\n")
+        (dolist (case `((,(expand-file-name "src/" repo) . ,repo)
+                        (,sub . ,sub)
+                        (,tree . ,tree)
+                        (,outer . ,outer)))
+          (make-directory (car case) t)
+          (with-current-buffer shell (setq default-directory (car case)))
+          (agent-shell-deck-clear-cache)
+          (should (file-equal-p (agent-shell-deck-test--status-directory shell)
+                                (cdr case))))))))
+
+(ert-deftest agent-shell-deck-worktree-test-new-from-session-in-nested-repo ()
+  ;; A session at point in a repository that a project backend groups
+  ;; under an enclosing directory names that repository.
+  (agent-shell-deck-test--with-repo repo
+    (agent-shell-deck-test--with-fake
+      (let* ((outer (file-name-directory (directory-file-name repo)))
+             (project-find-functions
+              (cons (lambda (d) (when (file-in-directory-p d outer) (cons 'transient outer)))
+                    project-find-functions))
+             (shell (agent-shell-deck-test--shell "s")))
+        (with-current-buffer shell (setq default-directory repo))
+        (cl-letf (((symbol-function 'agent-shell-deck--session-at-point) (lambda () shell))
+                  ((symbol-function 'completing-read)
+                   (lambda (prompt &rest _) (if (string-prefix-p "Branch" prompt) "topic" "main")))
+                  ((symbol-function 'read-directory-name)
+                   (lambda (_prompt _dir default &rest _) default))
+                  ((symbol-function 'agent-shell-deck-compat-select-config)
+                   (lambda (_) 'config)))
+          (should (file-equal-p (car (agent-shell-deck-worktree--read-args)) repo)))))))
+
 (provide 'agent-shell-deck-worktree-test)
 ;;; agent-shell-deck-worktree-test.el ends here

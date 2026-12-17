@@ -1044,6 +1044,45 @@ Only the files location detection reads are written."
       (agent-shell-deck-test--event shell 'error :message "x")
       (should-not (buffer-local-value 'agent-shell-deck--pending shell)))))
 
+(defvar agent-shell-deck-test--mode-line-var "Foo"
+  "A variable whose value is a mode-line construct.")
+
+(defun agent-shell-deck-test--mode-line-text (construct)
+  "Render mode-line CONSTRUCT as `format-mode-line' does, without %-specs.
+`format-mode-line' yields nothing in batch mode; this follows the rules
+in (elisp) Mode Line Data, and yields \"*invalid*\" where Emacs does."
+  (pcase construct
+    ('nil "")
+    ((pred stringp) construct)
+    ((pred symbolp) (if (eq construct t) ""
+                      (agent-shell-deck-test--mode-line-text (symbol-value construct))))
+    (`(:eval ,form) (agent-shell-deck-test--mode-line-text (eval form t)))
+    (`(,(or (pred stringp) (pred consp)) . ,_)
+     (mapconcat #'agent-shell-deck-test--mode-line-text construct ""))
+    (`(,(and (pred symbolp) symbol) . ,branches)
+     (if (null branches) "*invalid*"
+       (agent-shell-deck-test--mode-line-text
+        (if (symbol-value symbol) (car branches) (cadr branches)))))))
+
+(ert-deftest agent-shell-deck-test-mode-line-indicator-joins-any-construct ()
+  ;; `global-mode-string' may hold any mode-line construct; a list
+  ;; starting with a symbol is a conditional, not a sequence.
+  (agent-shell-deck-test--with-fake
+    (dolist (initial '(nil "Foo" agent-shell-deck-test--mode-line-var
+                           ("" "Foo") ((:eval "Foo")) (:eval "Foo")
+                           (agent-shell-deck-test--mode-line-var "Foo")))
+      (let ((global-mode-string (copy-tree initial))
+            (before (agent-shell-deck-test--mode-line-text initial)))
+        (agent-shell-deck-mode 1)
+        (unwind-protect
+            (progn
+              (setq agent-shell-deck--mode-line-string " Deck:1")
+              (should (equal (agent-shell-deck-test--mode-line-text global-mode-string)
+                             (concat before " Deck:1"))))
+          (agent-shell-deck-mode -1))
+        (should (equal (agent-shell-deck-test--mode-line-text global-mode-string)
+                       before))))))
+
 (ert-deftest agent-shell-deck-test-mode-reenable-resubscribes ()
   (agent-shell-deck-test--with-fake
     (let ((shell (agent-shell-deck-test--shell "s"))

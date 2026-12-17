@@ -871,8 +871,15 @@ current.  The dashboard enables this mode when opened."
         (when (and agent-shell-deck-mode-line
                    (not (memq 'agent-shell-deck-mode-line-format
                               (ensure-list global-mode-string))))
+          ;; A list is a sequence of constructs only if it starts with a
+          ;; string or a list; otherwise it is one construct (a
+          ;; conditional, `:eval', ...), so wrap it.
           (setq global-mode-string
-                (append (ensure-list global-mode-string)
+                (append (if (and (consp global-mode-string)
+                                 (or (stringp (car global-mode-string))
+                                     (consp (car global-mode-string))))
+                            global-mode-string
+                          (delq nil (list "" global-mode-string)))
                         '(agent-shell-deck-mode-line-format)))))
     (agent-shell-deck-compat-remove-shell-hook #'agent-shell-deck--track)
     (mapc #'agent-shell-deck--untrack (agent-shell-deck-compat-buffers))

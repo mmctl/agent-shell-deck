@@ -85,6 +85,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the dashboard and mode line stale until the next event.
 - Input steered into a session waiting on a question no longer shows it
   as waiting on permission.
+- The mode-line indicator showed as `*invalid*` when
+  `global-mode-string` was empty, as in a default Emacs, and could
+  change the meaning of a single construct already there.
 - A worktree created from a session on a detached HEAD starts from that
   commit, instead of from the main worktree's HEAD.
 - The uncommitted changes reported when creating a worktree are those

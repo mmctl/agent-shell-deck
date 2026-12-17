@@ -192,10 +192,12 @@
       (agent-shell-deck-workspace-add b)
       (should (equal (agent-shell-deck-test--main-buffers) (list a b)))
       (should (eq (window-buffer) b))
-      ;; Adding a shown session does not duplicate it.
-      (agent-shell-deck-workspace-add a)
-      (should (equal (sort (mapcar #'buffer-name (agent-shell-deck-test--main-buffers)) #'string<)
-                     (list (buffer-name a) (buffer-name b)))))))
+      ;; Adding a shown session selects it, keeping the layout.
+      (let ((windows (agent-shell-deck-workspace--main-windows)))
+        (agent-shell-deck-workspace-add a)
+        (should (equal (agent-shell-deck-workspace--main-windows) windows))
+        (should (equal (agent-shell-deck-test--main-buffers) (list a b)))
+        (should (eq (window-buffer) a))))))
 
 (ert-deftest agent-shell-deck-workspace-test-close ()
   (agent-shell-deck-test--with-workspace

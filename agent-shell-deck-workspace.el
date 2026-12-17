@@ -567,14 +567,16 @@ The main area is replaced; the sidebar, and other side windows with the
 (defun agent-shell-deck-workspace-add (buffer)
   "Show session BUFFER in an extra window of the main area.
 The main area is re-tiled with the sessions it already shows plus
-BUFFER."
+BUFFER.  If the main area already shows BUFFER, select its window."
   (interactive (list (agent-shell-deck--session-dwim "Add session: ")))
-  (let* ((shown (seq-uniq
-                 (seq-filter #'agent-shell-deck-compat-shell-p
-                             (mapcar #'window-buffer (agent-shell-deck-workspace--main-windows)))))
-         (buffers (append (delq buffer shown) (list buffer))))
-    (agent-shell-deck-workspace-tile buffers)
-    (select-window (get-buffer-window buffer))))
+  (let ((windows (agent-shell-deck-workspace--main-windows)))
+    (if-let* ((window (seq-find (lambda (w) (eq (window-buffer w) buffer)) windows)))
+        (select-window window)
+      (agent-shell-deck-workspace-tile
+       (append (seq-uniq (seq-filter #'agent-shell-deck-compat-shell-p
+                                     (mapcar #'window-buffer windows)))
+               (list buffer)))
+      (select-window (get-buffer-window buffer)))))
 
 (provide 'agent-shell-deck-workspace)
 ;;; agent-shell-deck-workspace.el ends here

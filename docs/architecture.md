@@ -338,9 +338,12 @@ zero-delay timer after relevant events, passing fresh session snapshots.
   an existing local or remote-tracking branch; path from
   `agent-shell-deck-worktree-location-function` (sibling directory by
   default), confirmed in the minibuffer.  Path and base follow
-  `--end-of-options`.  The number of uncommitted changes left in the
-  main checkout is reported.  If the agent fails to start, the error
-  names the worktree that was created.
+  `--end-of-options`.  The repository and the default base come from
+  the session's own directory; a detached HEAD is offered as its
+  commit, since `HEAD` would resolve in the main worktree.  Uncommitted
+  changes are reported, counted before creating, for every worktree
+  whose HEAD is the commit the new one starts from.  If the agent fails
+  to start, the error names the worktree that was created.
 - `agent-shell-deck-worktree-remove`: never the main worktree, never a
   path Git does not list as a worktree.  Refuses a worktree with
   modified or untracked files (including agent-shell transcripts) before

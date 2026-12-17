@@ -135,22 +135,31 @@ remote, instead."
                          (if remote "refs/remotes" "refs/heads"))
                         "\n" t)))
 
-(defun agent-shell-deck-worktree--worktrees (root)
-  "Return the existing worktree roots of the repository at ROOT, main first.
-Worktrees whose directory is gone (prunable) are left out."
+(defun agent-shell-deck-worktree--worktree-heads (root)
+  "Return (WORKTREE . COMMIT) for the worktrees of the repository at ROOT.
+The main worktree comes first.  Worktrees whose directory is gone,
+which Git calls prunable, are left out."
   (delq nil
         (mapcar (lambda (entry)
                   (unless (string-match-p "^prunable" entry)
-                    (file-name-as-directory
-                     (string-remove-prefix "worktree " (car (split-string entry "\n"))))))
+                    (let ((lines (split-string entry "\n")))
+                      (cons (file-name-as-directory
+                             (string-remove-prefix "worktree " (car lines)))
+                            (seq-some (lambda (line) (and (string-prefix-p "HEAD " line)
+                                                          (substring line 5)))
+                                      lines)))))
                 (split-string (agent-shell-deck-worktree--git-ok
                                root "worktree" "list" "--porcelain")
                               "\n\n" t))))
 
+(defun agent-shell-deck-worktree--worktrees (root)
+  "Return the existing worktree roots of the repository at ROOT, main first."
+  (mapcar #'car (agent-shell-deck-worktree--worktree-heads root)))
+
 (defun agent-shell-deck-worktree--current-branch (directory)
-  "Return the branch checked out in DIRECTORY, or \"HEAD\" if detached."
+  "Return the branch checked out in DIRECTORY, or nil if detached."
   (let ((branch (agent-shell-deck-worktree--git-ok directory "branch" "--show-current")))
-    (if (string-empty-p branch) "HEAD" branch)))
+    (unless (string-empty-p branch) branch)))
 
 (defun agent-shell-deck-worktree-add-args (path branch &optional base)
   "Return the git arguments adding a worktree at PATH for BRANCH.
@@ -167,6 +176,25 @@ as an option."
   (length (split-string (agent-shell-deck-worktree--git-ok
                          root "status" "--porcelain")
                         "\n" t)))
+
+(defun agent-shell-deck-worktree--left-behind (root revision)
+  "Describe the uncommitted changes a worktree from REVISION would lack.
+Return a list of strings, one per worktree of the repository at ROOT
+whose HEAD is REVISION's commit and that has uncommitted changes.  An
+unresolvable REVISION, such as a branch that exists only on a remote,
+gives nil."
+  (pcase-let ((`(,code ,commit ,_)
+               (agent-shell-deck-worktree--git
+                root "rev-parse" "--verify" "--quiet" "--end-of-options"
+                (concat revision "^{commit}"))))
+    (when (eq code 0)
+      (seq-keep (pcase-lambda (`(,tree . ,head))
+                  (when (equal head commit)
+                    (let ((count (agent-shell-deck-worktree--uncommitted tree)))
+                      (when (> count 0)
+                        (format "%d uncommitted change%s in %s" count
+                                (if (= count 1) "" "s") (abbreviate-file-name tree))))))
+                (agent-shell-deck-worktree--worktree-heads root)))))
 
 ;;;; Commands
 
@@ -205,14 +233,18 @@ BASE is invalid, or Git refuses."
                                                (seq-uniq (append branches remote)))))
          (_ (when (string-empty-p branch) (user-error "Branch name must not be empty")))
          (base (unless (or (member branch branches) (member branch remote))
+                 ;; A detached HEAD is named by its commit: "HEAD" would
+                 ;; be resolved in the main worktree.
                  (completing-read (format "Create %s from: " branch) branches nil nil nil nil
-                                  (agent-shell-deck-worktree--current-branch directory))))
+                                  (or (agent-shell-deck-worktree--current-branch directory)
+                                      (agent-shell-deck-worktree--git-ok
+                                       directory "rev-parse" "HEAD")))))
          (proposed (funcall agent-shell-deck-worktree-location-function root branch))
          (path (read-directory-name (format "Worktree directory (default %s): "
                                             (abbreviate-file-name proposed))
                                     (file-name-directory (directory-file-name proposed))
                                     proposed)))
-    (list root branch (and base (if (string-empty-p base) "HEAD" base)) path
+    (list root branch base path
           (agent-shell-deck-compat-select-config "Agent: "))))
 
 ;;;###autoload
@@ -225,17 +257,18 @@ branch, from which Git creates it).
 
 Interactively, the repository is that of the session at point or the
 current buffer.  A new branch is created from a base read with
-completion, defaulting to the branch checked out there.  Uncommitted
-changes are not carried over; the number left behind is reported."
+completion, defaulting to the branch (or detached commit) checked out
+there.  Uncommitted changes are not carried over; those in worktrees
+already on the commit the new one starts from are reported."
   (interactive (agent-shell-deck-worktree--read-args))
-  (let* ((dirty (agent-shell-deck-worktree--uncommitted root))
+  ;; Counted before creating: a new worktree inside a checkout would
+  ;; count as untracked there.
+  (let* ((left (agent-shell-deck-worktree--left-behind
+                root (or base (concat "refs/heads/" branch))))
          (path (agent-shell-deck-worktree-create root branch path base)))
     (message "Created worktree %s on %s%s"
              (abbreviate-file-name path) branch
-             (if (> dirty 0)
-                 (format "; %d uncommitted change%s in %s not included"
-                         dirty (if (= dirty 1) "" "s") (abbreviate-file-name root))
-               ""))
+             (if left (concat "; " (string-join left ", ") " not included") ""))
     (condition-case err
         (agent-shell-deck--start path config nil)
       (error

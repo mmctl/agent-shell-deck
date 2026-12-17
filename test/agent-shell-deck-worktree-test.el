@@ -349,5 +349,56 @@
                    (lambda (_) 'config)))
           (should (file-equal-p (car (agent-shell-deck-worktree--read-args)) repo)))))))
 
+(ert-deftest agent-shell-deck-worktree-test-new-from-detached-worktree ()
+  ;; The default base is the commit checked out where the session is,
+  ;; not the HEAD of the main worktree.
+  (agent-shell-deck-test--with-repo repo
+    (agent-shell-deck-test--with-fake
+      (let ((detached (agent-shell-deck-worktree-sibling-location repo "detached"))
+            (shell (agent-shell-deck-test--shell "s")))
+        (agent-shell-deck-worktree--git-ok repo "worktree" "add" "-q" "--detach" detached "HEAD")
+        (agent-shell-deck-worktree--git-ok repo "commit" "-q" "--allow-empty" "-m" "later")
+        (with-current-buffer shell (setq default-directory detached))
+        (cl-letf (((symbol-function 'agent-shell-deck--session-at-point) (lambda () shell))
+                  ((symbol-function 'completing-read)
+                   (lambda (prompt _collection &optional _pred _req _init _hist default &rest _)
+                     (if (string-prefix-p "Branch" prompt) "topic" default)))
+                  ((symbol-function 'read-directory-name)
+                   (lambda (_prompt _dir default &rest _) default))
+                  ((symbol-function 'agent-shell-deck-compat-select-config)
+                   (lambda (_) 'config)))
+          (pcase-let ((`(,_root ,_branch ,base . ,_) (agent-shell-deck-worktree--read-args)))
+            (should (equal (agent-shell-deck-worktree--git-ok
+                            repo "rev-parse" (concat base "^{commit}"))
+                           (agent-shell-deck-worktree--git-ok detached "rev-parse" "HEAD")))))))))
+
+(ert-deftest agent-shell-deck-worktree-test-new-reports-changes-left-on-base ()
+  ;; Uncommitted changes are reported for the checkouts on the commit the
+  ;; new worktree starts from, wherever the command was run.
+  (agent-shell-deck-test--with-repo repo
+    (let ((side (agent-shell-deck-worktree-create
+                 repo "side" (agent-shell-deck-worktree-sibling-location repo "side") "main"))
+          (said nil))
+      (agent-shell-deck-worktree--git-ok side "commit" "-q" "--allow-empty" "-m" "side")
+      (with-temp-file (expand-file-name "file.txt" repo) (insert "main\n"))
+      (with-temp-file (expand-file-name "file.txt" side) (insert "side\n"))
+      (with-temp-file (expand-file-name "new.txt" side) (insert "x"))
+      (cl-letf (((symbol-function 'agent-shell-deck-compat-start) #'ignore)
+                ((symbol-function 'agent-shell-deck--ensure-mode) #'ignore)
+                ((symbol-function 'message)
+                 (lambda (format &rest args) (setq said (apply #'format-message format args)))))
+        (agent-shell-deck-worktree-new
+         repo "topic" "side" (agent-shell-deck-worktree-sibling-location repo "topic") 'config)
+        (should (string-match-p (regexp-quote (format "2 uncommitted changes in %s not included"
+                                                      (abbreviate-file-name side)))
+                                said))
+        (should-not (string-match-p (regexp-quote (abbreviate-file-name repo)) said))
+        ;; An existing branch checked out nowhere else leaves nothing behind.
+        (agent-shell-deck-worktree--git-ok repo "branch" "spare" "main~0")
+        (agent-shell-deck-worktree--git-ok repo "commit" "-q" "-a" "-m" "main")
+        (agent-shell-deck-worktree-new
+         repo "spare" nil (agent-shell-deck-worktree-sibling-location repo "spare") 'config)
+        (should-not (string-match-p "uncommitted" said))))))
+
 (provide 'agent-shell-deck-worktree-test)
 ;;; agent-shell-deck-worktree-test.el ends here

@@ -791,6 +791,14 @@ Only the files location detection reads are written."
                                   "0123456789abcdef0123456789abcdef01234567\n")
     (should (equal (agent-shell-deck--git-branch (expand-file-name ".git" dir)) "0123456"))))
 
+(ert-deftest agent-shell-deck-test-location-reftable-head-unknown ()
+  ;; With the reftable backend, HEAD holds this stub for older Git and
+  ;; the real HEAD is in the reftable, which is not read.
+  (agent-shell-deck-test--with-dir dir
+    (agent-shell-deck-test--write (expand-file-name ".git/HEAD" dir)
+                                  "ref: refs/heads/.invalid\n")
+    (should-not (agent-shell-deck--git-branch (expand-file-name ".git" dir)))))
+
 (ert-deftest agent-shell-deck-test-location-malformed-git-file ()
   (agent-shell-deck-test--with-dir dir
     (agent-shell-deck-test--write (expand-file-name ".git" dir) "garbage")

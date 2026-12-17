@@ -334,11 +334,12 @@ Remote directories are not inspected: probing them would block."
                  agent-shell-deck--location-cache))))
 
 (defun agent-shell-deck--git-branch (gitdir)
-  "Return the branch checked out in GITDIR, a short commit, or nil."
+  "Return the branch checked out in GITDIR, a short commit, or nil.
+Nil also for a reftable repository, whose HEAD file is only a stub."
   (when-let* ((head (agent-shell-deck--read-file (expand-file-name "HEAD" gitdir))))
-    (if (string-prefix-p "ref: refs/heads/" head)
-        (substring head 16)
-      (substring head 0 (min 7 (length head))))))
+    (cond ((equal head "ref: refs/heads/.invalid") nil)
+          ((string-prefix-p "ref: refs/heads/" head) (substring head 16))
+          (t (substring head 0 (min 7 (length head)))))))
 
 ;;;; Tracking state kept in shell buffers
 

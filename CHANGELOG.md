@@ -88,6 +88,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The mode-line indicator showed as `*invalid*` when
   `global-mode-string` was empty, as in a default Emacs, and could
   change the meaning of a single construct already there.
+- Repositories using Git's reftable backend showed the branch
+  `.invalid`; their branch is now left blank.
 - A worktree created from a session on a detached HEAD starts from that
   commit, instead of from the main worktree's HEAD.
 - The uncommitted changes reported when creating a worktree are those

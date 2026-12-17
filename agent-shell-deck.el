@@ -45,7 +45,7 @@
 ;;
 ;; The state model and acknowledgement rules are described in the
 ;; docstrings of `agent-shell-deck-session-state' and
-;; `agent-shell-deck-acknowledge-on-visit', and in README.md.
+;; `agent-shell-deck-acknowledge-on-visit', and in docs/manual.md.
 
 ;;; Code:
 

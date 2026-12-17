@@ -367,3 +367,25 @@ Emacs 30.1 (for `tabulated-list-groups` and `sort` with keyword
 arguments), agent-shell 0.96.1.  No other
 dependencies; Magit is used when present (`magit-status-setup-buffer`),
 `vc-dir` otherwise.
+
+## 8. Tested versions and coverage
+
+Tested with GNU Emacs 31.1 and agent-shell 0.96.1 (acp 0.18.2,
+shell-maker 0.98.2, both from upstream checkouts and from MELPA packages
+20261113, 20261021 and 20261029), git 2.56.  Emacs 30.1 is the declared
+minimum but was not available for testing; in particular, tab
+parameters (which mark workspace tabs) are known to survive tab
+switches, renames and `tab-bar-undo-close-tab` on 31.1 only.
+
+`make test` runs four suites.  Unit and workspace tests replace the
+agent-shell boundary with a fake.  Integration tests run the real
+agent-shell against `test/mock-acp-agent.py`, a small ACP agent, and
+are skipped without `python3`.  Worktree tests run real git in
+temporary repositories.  `DEPS_DIR=/path make test` uses dependency
+checkouts elsewhere; `make compile` treats warnings as errors and
+`make lint` runs checkdoc and package-lint.
+
+Not covered by the automated tests: multiple frames, GUI focus
+handling, desktop notifications against a real notification server,
+and the sidebar surviving Magit's full-frame display (only
+`delete-other-windows` itself is tested).

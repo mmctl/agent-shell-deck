@@ -92,6 +92,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `.invalid`; their branch is now left blank.
 - Adding a session the workspace already shows (`+`) selects its window
   instead of re-tiling the main area.
+- Removing a worktree reached through a symbolic link no longer fails
+  with "Not a worktree".
 - A worktree created from a session on a detached HEAD starts from that
   commit, instead of from the main worktree's HEAD.
 - The uncommitted changes reported when creating a worktree are those

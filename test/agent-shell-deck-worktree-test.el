@@ -163,6 +163,20 @@
         (should-not (buffer-live-p shell))
         (should-not (file-exists-p path))))))
 
+(ert-deftest agent-shell-deck-worktree-test-remove-through-symlink ()
+  ;; Git lists worktrees with symlinks resolved; a session's directory
+  ;; may be reached through one.
+  (agent-shell-deck-test--with-repo repo
+    (let* ((base (file-name-directory (directory-file-name repo)))
+           (link (expand-file-name "link" base))
+           (path (progn (make-symbolic-link base link)
+                        (agent-shell-deck-worktree-create
+                         repo "topic" (expand-file-name "link/topic/" base) "main"))))
+      (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
+        (agent-shell-deck-worktree-remove path))
+      (should-not (file-exists-p (expand-file-name "topic" base)))
+      (should (agent-shell-deck-test--branch-exists-p repo "topic")))))
+
 (ert-deftest agent-shell-deck-worktree-test-remove-main-refused ()
   (agent-shell-deck-test--with-repo repo
     (agent-shell-deck-test--with-fake

@@ -311,7 +311,9 @@ Interactively, PATH is the worktree of the session at point, or read."
          (sessions (agent-shell-deck-worktree--sessions-in path)))
     (when (file-equal-p path root)
       (user-error "Refusing to remove the main worktree %s" (abbreviate-file-name root)))
-    (unless (member path (agent-shell-deck-worktree--worktrees root))
+    ;; Git lists worktrees with symlinks resolved.
+    (unless (seq-some (lambda (tree) (file-equal-p tree path))
+                      (agent-shell-deck-worktree--worktrees root))
       (user-error "Not a worktree of %s: %s" (abbreviate-file-name root)
                   (abbreviate-file-name path)))
     ;; Check before killing sessions: Git would refuse anyway, and the

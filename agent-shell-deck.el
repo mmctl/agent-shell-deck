@@ -726,8 +726,7 @@ Runs from window change hooks and on focus changes, so it must be cheap."
 (defvar agent-shell-deck-update-functions nil
   "Abnormal hook run after session state changes.
 Each function receives the list of current `agent-shell-deck-session'
-snapshots.  Runs from a timer, at most once per command loop, after a
-burst of agent events.")
+snapshots.  Runs from a timer, once per burst of agent events.")
 
 (defvar agent-shell-deck--update-timer nil
   "Pending timer of `agent-shell-deck--run-update', or nil.")
@@ -1151,8 +1150,9 @@ sessions `agent-shell-deck--targets' chooses."
 (defun agent-shell-deck-kill (buffers)
   "Kill sessions BUFFERS after one confirmation, shutting down their agents.
 The transcripts stay on disk; agents that support it can resume the
-conversations with `agent-shell-deck-resume'.  Interactively, act on
-the sessions `agent-shell-deck--targets' chooses."
+conversations with `agent-shell-deck-resume'.  agent-shell still asks,
+per session, before discarding prompts queued in it.  Interactively,
+act on the sessions `agent-shell-deck--targets' chooses."
   (interactive (list (agent-shell-deck--targets "Kill session: ")))
   (let ((working (seq-count #'agent-shell-deck--busy-p buffers)))
     (when (y-or-n-p (format "Kill %s%s? "

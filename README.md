@@ -308,6 +308,13 @@ listing the project, marked `[tab]`.  Several project workspaces and the
 workspace of all sessions can be open at once; closing one kills only
 its sidebar.
 
+With agent-shell's `agent-shell-prefer-viewport-interaction` set,
+agent-shell-deck shows a session's viewport wherever it would show the
+shell: visiting, peeking, tiling, adding, a new workspace and starting
+an agent.  A viewport is created if the session has none.  The project
+tab is still chosen from the shell's directory, and renaming a session
+(`r`) renames its viewport along.
+
 Workspace tabs are recognized by a tab parameter, not by name, so
 renaming them is fine.
 
@@ -388,10 +395,11 @@ To place the indicator yourself (for example in a custom mode line), set
 - Sessions are the live agent-shell buffers.  Closed sessions are not
   listed; resume them with `C` / `agent-shell-deck-resume` where the agent
   supports listing sessions.
-- The model and title columns, process-exit detection and viewport
-  acknowledgement use agent-shell internals (documented in
-  `docs/architecture.md`).  If upstream changes them, those features
-  degrade to empty columns rather than errors.  The check for unsent
+- The model and title columns, process-exit detection, viewport
+  acknowledgement and showing viewports use agent-shell internals
+  (documented in `docs/architecture.md`).  If upstream changes them,
+  those features degrade to empty columns, or sessions shown through
+  their shells, rather than errors.  The check for unsent
   input before sending a prompt also uses an internal; if it stops
   working, `s` sends nothing to idle sessions and says why (busy ones,
   whose prompt is not touched, still get it queued).  The tool call and

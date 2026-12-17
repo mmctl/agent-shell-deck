@@ -345,3 +345,47 @@ Settled 2026-12-15.  Same phase discipline as above.
 ## Status
 
 - [x] Phase 14 (project.el grouping)
+
+# Viewport interaction
+
+Settled 2026-12-17.  Same phase discipline as above.
+
+## Problems
+
+- With `agent-shell-prefer-viewport-interaction`, agent-shell's own
+  commands show a session's viewport, but every display path of the
+  deck (visit, next, notification clicks, `o`, `C-o`, peek, tile, add,
+  workspace, start) showed the shell.
+- Renaming a shell (`agent-shell-deck-rename`) left its viewport under
+  the old name, which no longer resolves to the shell.
+
+## Decisions
+
+| # | Decision |
+|---|----------|
+| 44 | The deck follows agent-shell's option and has none of its own.  With it on, every display path shows the session's viewport, creating it if missing, also when the shell is visible already |
+| 45 | Routing to a project's workspace tab is decided from the shell buffer; the viewport is what is displayed |
+| 46 | A new agent is started as agent-shell does for a new shell with the option on: started without display, then its viewport shown once the session is ready (after the session choice when resuming), without the current buffer's context |
+| 47 | Renaming a shell renames its viewport along |
+| 48 | The private upstream functions this needs (`agent-shell-viewport--buffer`, `agent-shell--start`, `agent-shell--display-viewport-when-ready`) are guarded; without them the deck shows the shell.  A viewport the deck creates is made as `agent-shell-toggle` makes one (`agent-shell-viewport--buffer` alone) |
+
+## Phases
+
+15. **Viewport interaction** -- test first: visit, other-window, peek,
+    tile, add and the workspace's first buffer with the option on and
+    off, routing from a viewport, add recognizing a viewport; against
+    agent-shell, viewport creation, start and rename.  Then compat,
+    core, workspace, architecture (private uses), README, CHANGELOG.
+
+## Risks
+
+- Three more private upstream functions; a change upstream falls back
+  to showing the shell rather than failing.
+- Visiting a session with the option on creates its viewport buffer;
+  it is killed with the shell.
+- agent-shell's own `agent-shell-rename-buffer` still orphans the
+  viewport (upstream).
+
+## Status
+
+- [x] Phase 15 (viewport interaction)

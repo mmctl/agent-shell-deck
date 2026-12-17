@@ -55,6 +55,8 @@ change supervision state.  `idle` is not used (see section 3a).
 | `(:client :process)` in that state | no event reports the agent process exiting while idle | an exited agent is shown as ready |
 | `agent-shell-viewport--shell-buffer` | the public `agent-shell-shell-buffer` falls back to some shell of the current project (calling `agent-shell-cwd-function`) when a viewport has no shell; this runs from window-change hooks | visiting a viewport does not acknowledge its shell |
 | `agent-shell--version` | MELPA's date-based versions satisfy any `Package-Requires` minimum, and no 0.96-only public API exists to probe | the load-time version warning is shown (or not) wrongly; nothing else depends on it |
+| `agent-shell-viewport--buffer` | no public way to find or create the viewport of a given shell; `agent-shell-shell-buffer` goes the other way | with `agent-shell-prefer-viewport-interaction`, sessions are shown through their shells |
+| `agent-shell--start`, `agent-shell--display-viewport-when-ready` | `agent-shell-start` always shows the shell; agent-shell's own viewport start (`agent-shell--dwim`) also inserts the current buffer's region or file | a new agent is shown through its shell |
 | `agent-shell--prompt-input` | `agent-shell-insert` submits typed-but-unsent input together with the inserted text (shown by an integration test), and no public accessor tells whether there is any | **fails closed**: nothing is sent to an idle shell, and the report says why |
 
 The process watcher wraps the agent process's own sentinel with

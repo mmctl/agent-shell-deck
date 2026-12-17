@@ -199,6 +199,44 @@ Submitting displays the shell; a shell being looked at is not marked."
                    (search-forward "(1, 1 needs you)" nil t))))))
         (kill-buffer dashboard)))))
 
+(ert-deftest agent-shell-deck-integration-view-buffer ()
+  ;; With agent-shell's viewport preference, a shell is shown through its
+  ;; viewport, created once; without, through itself.
+  (agent-shell-deck-test--with-shell shell
+    (let ((agent-shell-prefer-viewport-interaction nil))
+      (should (eq (agent-shell-deck-compat-view-buffer shell) shell))
+      (should-not (agent-shell-deck-compat-viewport shell)))
+    (let* ((agent-shell-prefer-viewport-interaction t)
+           (viewport (agent-shell-deck-compat-view-buffer shell)))
+      (should (provided-mode-derived-p (buffer-local-value 'major-mode viewport)
+                                       '(agent-shell-viewport-view-mode
+                                         agent-shell-viewport-edit-mode)))
+      (should (eq (agent-shell-deck-compat-shell-for-buffer viewport) shell))
+      (should (eq (agent-shell-deck-compat-view-buffer shell) viewport))
+      (should (eq (agent-shell-deck-compat-viewport shell) viewport)))))
+
+(ert-deftest agent-shell-deck-integration-rename-keeps-viewport ()
+  (agent-shell-deck-test--with-shell shell
+    (let ((viewport (let ((agent-shell-prefer-viewport-interaction t))
+                      (agent-shell-deck-compat-view-buffer shell))))
+      (agent-shell-deck-compat-rename shell "deck renamed")
+      (should (equal (buffer-name shell) "deck renamed"))
+      (should (eq (agent-shell-deck-compat-shell-for-buffer viewport) shell))
+      (should (eq (agent-shell-deck-compat-viewport shell) viewport)))))
+
+(ert-deftest agent-shell-deck-integration-start-shows-viewport ()
+  ;; Started as agent-shell starts a new shell with the preference: the
+  ;; viewport is shown, the shell is not.
+  (let ((agent-shell-prefer-viewport-interaction t))
+    (save-window-excursion
+      (delete-other-windows)
+      (switch-to-buffer (get-buffer-create "*deck-test-start*"))
+      (agent-shell-deck-test--with-shell shell
+        (let ((viewport (agent-shell-deck-compat-viewport shell)))
+          (should viewport)
+          (should (assq viewport (window-prev-buffers)))
+          (should-not (assq shell (window-prev-buffers))))))))
+
 (ert-deftest agent-shell-deck-integration-viewport-resolves-to-shell ()
   (agent-shell-deck-test--with-shell shell
     (let ((viewport (get-buffer-create (concat (buffer-name shell) " [viewport]")))

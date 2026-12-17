@@ -426,6 +426,57 @@
           (should (equal (agent-shell-deck-test--tab-name) "Agents: billing-service"))
           (should (eq (window-buffer) (nth 3 fleet))))))))
 
+(ert-deftest agent-shell-deck-workspace-test-viewport-display-paths ()
+  ;; With agent-shell's viewport preference, every way the workspace
+  ;; shows a session shows its viewport.
+  (agent-shell-deck-test--with-workspace
+    (let* ((agent-shell-prefer-viewport-interaction t)
+           (a (agent-shell-deck-test--shell "a"))
+           (b (agent-shell-deck-test--shell "b"))
+           (c (agent-shell-deck-test--shell "c"))
+           (view (lambda (s) (agent-shell-deck-test--get s :viewport))))
+      (agent-shell-deck-workspace)
+      ;; The first buffer of a new workspace.
+      (should (memq (window-buffer (car (agent-shell-deck-workspace--main-windows)))
+                    (delq nil (mapcar view (list a b c)))))
+      (agent-shell-deck-test--with-fake-display
+        (select-window (agent-shell-deck-workspace--sidebar-window))
+        (agent-shell-deck-visit b)
+        (should (eq (window-buffer) (funcall view b)))
+        ;; Peeking.
+        (select-window (agent-shell-deck-workspace--sidebar-window))
+        (goto-char (point-min))
+        (while (not (eq (tabulated-list-get-id) a))
+          (forward-line 1))
+        (agent-shell-deck-workspace-peek)
+        (should (memq (funcall view a) (agent-shell-deck-test--main-buffers))))
+      ;; Tiling and adding.
+      (agent-shell-deck-workspace-tile (list a b))
+      (should (equal (agent-shell-deck-test--main-buffers) (list (funcall view a) (funcall view b))))
+      (let ((windows (agent-shell-deck-workspace--main-windows)))
+        (agent-shell-deck-workspace-add a)
+        (should (equal (agent-shell-deck-workspace--main-windows) windows))
+        (should (eq (window-buffer) (funcall view a))))
+      (agent-shell-deck-workspace-add c)
+      (should (equal (agent-shell-deck-test--main-buffers)
+                     (mapcar view (list a b c))))
+      (should (eq (window-buffer) (funcall view c))))))
+
+(ert-deftest agent-shell-deck-workspace-test-viewport-routed-by-its-shell ()
+  ;; The project's tab is chosen from the shell; the viewport's own
+  ;; directory says nothing about the project.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--with-dir dir
+      (let ((fleet (agent-shell-deck-test--fleet dir))
+            (root (file-name-as-directory (expand-file-name "billing-service" dir)))
+            (agent-shell-prefer-viewport-interaction t))
+        (agent-shell-deck-test--with-fake-display
+          (agent-shell-deck-workspace-project root)
+          (agent-shell-deck-workspace)
+          (agent-shell-deck-visit (nth 2 fleet))
+          (should (equal (agent-shell-deck-test--tab-name) "Agents: billing-service"))
+          (should (eq (window-buffer) (agent-shell-deck-test--get (nth 2 fleet) :viewport))))))))
+
 (ert-deftest agent-shell-deck-workspace-test-project-close-keeps-others ()
   (agent-shell-deck-test--with-workspace
     (agent-shell-deck-test--with-dir dir

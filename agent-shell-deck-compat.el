@@ -27,7 +27,7 @@
 ;; this file.  The rest of the package never touches agent-shell symbols,
 ;; so an upstream change is absorbed here.
 ;;
-;; Private upstream definitions are used in exactly six places, each
+;; Private upstream definitions are used in exactly nine places, each
 ;; marked "PRIVATE" below and explained in docs/architecture.md:
 ;;
 ;; - `agent-shell--state' as the argument `agent-shell-get-model-name'
@@ -36,12 +36,16 @@
 ;; - the agent process stored in that state's ACP client;
 ;; - `agent-shell-viewport--shell-buffer', to map a viewport to its shell;
 ;; - `agent-shell--version', for the load-time version check;
-;; - `agent-shell--prompt-input', to see unsent input before sending.
+;; - `agent-shell--prompt-input', to see unsent input before sending;
+;; - `agent-shell-viewport--buffer', to find or create a shell's viewport;
+;; - `agent-shell--start' and `agent-shell--display-viewport-when-ready',
+;;   to start a shell showing its viewport.
 ;;
 ;; Those uses fail soft: a structural change upstream yields nil, which
 ;; the UI shows as an empty column or an unacknowledged session, rather
-;; than an error.  The exception is the unsent-input check, which fails
-;; closed: without it, nothing is sent.
+;; than an error, and without the viewport functions a session is shown
+;; through its shell.  The exception is the unsent-input check, which
+;; fails closed: without it, nothing is sent.
 ;;
 ;; Two event payloads are read beyond what upstream documents, for the
 ;; text of notifications: the tool call of a permission request and the
@@ -259,8 +263,16 @@ directory; agent-shell asks first if the agent is busy."
 
 (defun agent-shell-deck-compat-rename (buffer name)
   "Rename shell BUFFER to NAME, uniquified if taken.
-Goes through shell-maker so the shell keeps the name across restarts."
-  (shell-maker-set-buffer-name buffer name))
+Goes through shell-maker so the shell keeps the name across restarts.
+A viewport of BUFFER is renamed along: agent-shell finds it by name."
+  (let ((old-name (buffer-name buffer))
+        (viewport (agent-shell-deck-compat-viewport buffer)))
+    (shell-maker-set-buffer-name buffer name)
+    (when viewport
+      (with-current-buffer viewport
+        (rename-buffer (concat (buffer-name buffer)
+                               (string-remove-prefix old-name (buffer-name viewport)))
+                       t)))))
 
 (defun agent-shell-deck-compat-draft (buffer)
   "Return the text typed but not submitted at the prompt of shell BUFFER.
@@ -308,8 +320,24 @@ be checked.  The check and the submission run without yielding."
   (or (agent-shell-select-config :prompt prompt)
       (user-error "No agent configuration selected")))
 
+(defun agent-shell-deck-compat-viewport (buffer &optional create)
+  "Return the viewport buffer of shell BUFFER, or nil if it has none.
+With CREATE, create it if missing, as `agent-shell-toggle' does.
+PRIVATE: agent-shell has no public accessor for a shell's viewport.
+Without one, return nil."
+  (when (fboundp 'agent-shell-viewport--buffer)
+    (agent-shell-viewport--buffer :shell-buffer buffer :existing-only (not create))))
+
+(defun agent-shell-deck-compat-view-buffer (buffer)
+  "Return the buffer through which to show shell BUFFER.
+With `agent-shell-prefer-viewport-interaction', that is its viewport,
+created if missing; otherwise BUFFER itself."
+  (or (and agent-shell-prefer-viewport-interaction
+           (agent-shell-deck-compat-viewport buffer t))
+      buffer))
+
 (defun agent-shell-deck-compat-display (buffer &optional action)
-  "Display shell BUFFER and select its window.
+  "Display BUFFER, a shell or its viewport, and select its window.
 Use the display ACTION if non-nil, else `agent-shell-display-action',
 as agent-shell itself does.  A window already showing BUFFER is reused."
   (select-window (or (get-buffer-window buffer)
@@ -320,16 +348,28 @@ as agent-shell itself does.  A window already showing BUFFER is reused."
   "Start an agent shell in DIRECTORY with agent CONFIG; return its buffer.
 With RESUME non-nil, let the agent offer earlier sessions for DIRECTORY
 to resume (agent-shell's `prompt' session strategy); otherwise always
-start a new session.  The shell is displayed through
-`agent-shell-display-action', or `display-buffer-overriding-action' if
-the caller binds it."
+start a new session.  The shell, or with
+`agent-shell-prefer-viewport-interaction' its viewport, is displayed
+through `agent-shell-display-action', or
+`display-buffer-overriding-action' if the caller binds it; when
+resuming, once a session is chosen."
   (unless (file-directory-p directory)
     (user-error "Cannot start agent: not a directory: %s" directory))
   (let* ((directory (file-name-as-directory (expand-file-name directory)))
          (default-directory directory)
          (agent-shell-cwd-function (lambda () directory))
          (agent-shell-session-strategy (if resume 'prompt 'new)))
-    (agent-shell-start :config config)))
+    (if (and agent-shell-prefer-viewport-interaction
+             (fboundp 'agent-shell--start)
+             (fboundp 'agent-shell--display-viewport-when-ready))
+        ;; PRIVATE: as agent-shell starts a new shell preferring the
+        ;; viewport (`agent-shell--dwim'); `agent-shell-start' always
+        ;; shows the shell.  An empty :append keeps the current buffer's
+        ;; region or file out of the compose buffer.
+        (let ((shell (agent-shell--start :config config :no-focus t :new-session t)))
+          (agent-shell--display-viewport-when-ready :shell-buffer shell :append "")
+          shell)
+      (agent-shell-start :config config))))
 
 (provide 'agent-shell-deck-compat)
 ;;; agent-shell-deck-compat.el ends here

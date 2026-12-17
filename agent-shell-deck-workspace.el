@@ -306,12 +306,12 @@ SCOPE defaults to that of the current tab, else `all'."
 The most urgent session needing attention, else the most recently used
 session, else the full dashboard."
   (let ((sessions (agent-shell-deck-workspace--sessions scope)))
-    (or (when-let* ((urgent (car (agent-shell-deck-sort-sessions
-                                  (seq-filter #'agent-shell-deck-session-attention-p
-                                              sessions)))))
-          (agent-shell-deck-session-buffer urgent))
-        (when sessions (agent-shell-deck-session-buffer (car sessions)))
-        (agent-shell-deck-dashboard-buffer agent-shell-deck-dashboard-buffer-name))))
+    (if-let* ((session (or (car (agent-shell-deck-sort-sessions
+                                 (seq-filter #'agent-shell-deck-session-attention-p
+                                             sessions)))
+                           (car sessions))))
+        (agent-shell-deck-compat-view-buffer (agent-shell-deck-session-buffer session))
+      (agent-shell-deck-dashboard-buffer agent-shell-deck-dashboard-buffer-name))))
 
 ;;;; Commands
 
@@ -557,26 +557,29 @@ The main area is replaced; the sidebar, and other side windows with the
       (user-error "No sessions to tile"))
     (agent-shell-deck-workspace--check-fits (window-main-window) (length buffers))
     (let ((window (or (car (agent-shell-deck-workspace--main-windows))
-                      (user-error "No main window to tile into"))))
+                      (user-error "No main window to tile into")))
+          (views (mapcar #'agent-shell-deck-compat-view-buffer buffers)))
       (select-window window)
       (delete-other-windows window)
       (set-window-dedicated-p window nil)
-      (agent-shell-deck-workspace--grid window buffers)
-      (select-window (get-buffer-window (car buffers))))))
+      (agent-shell-deck-workspace--grid window views)
+      (select-window (get-buffer-window (car views))))))
 
 (defun agent-shell-deck-workspace-add (buffer)
   "Show session BUFFER in an extra window of the main area.
-The main area is re-tiled with the sessions it already shows plus
-BUFFER.  If the main area already shows BUFFER, select its window."
+The main area is re-tiled with the sessions it already shows, through
+their shells or viewports, plus BUFFER.  If the main area already
+shows BUFFER, or its viewport, select that window."
   (interactive (list (agent-shell-deck--session-dwim "Add session: ")))
-  (let ((windows (agent-shell-deck-workspace--main-windows)))
-    (if-let* ((window (seq-find (lambda (w) (eq (window-buffer w) buffer)) windows)))
-        (select-window window)
+  (let* ((windows (agent-shell-deck-workspace--main-windows))
+         (shells (mapcar (lambda (w) (agent-shell-deck-compat-shell-for-buffer
+                                      (window-buffer w)))
+                         windows)))
+    (if-let* ((index (seq-position shells buffer)))
+        (select-window (nth index windows))
       (agent-shell-deck-workspace-tile
-       (append (seq-uniq (seq-filter #'agent-shell-deck-compat-shell-p
-                                     (mapcar #'window-buffer windows)))
-               (list buffer)))
-      (select-window (get-buffer-window buffer)))))
+       (append (seq-uniq (delq nil shells)) (list buffer)))
+      (select-window (get-buffer-window (agent-shell-deck-compat-view-buffer buffer))))))
 
 (provide 'agent-shell-deck-workspace)
 ;;; agent-shell-deck-workspace.el ends here

@@ -7,6 +7,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- With agent-shell's `agent-shell-prefer-viewport-interaction`, sessions
+  are shown through their viewports wherever the deck shows a session
+  (visit, peek, tile, add, a new workspace, starting an agent), which
+  are created if missing.  Renaming a session renames its viewport.
 - Marks in the dashboard and sidebar (`m`, `u`, `U`); on a project
   heading, `m` and `u` act on the whole project.
 - Folding projects (`TAB`, `S-TAB`) and moving between them (`M-n`,

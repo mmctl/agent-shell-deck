@@ -838,17 +838,20 @@ BUFFER is nil when the session is not known yet."
   (alist-get 'agent-shell-deck-tab (cdr action)))
 
 (defun agent-shell-deck--display-other-window (buffer &optional route)
-  "Display BUFFER in a window other than the selected one; return it.
-Uses the action from `agent-shell-deck-display-action-functions', if
-any, with `inhibit-same-window' added.  With ROUTE, the action may
-send BUFFER to another tab (see `agent-shell-deck--show'); without, it
-stays in this one, for callers that keep the selected window."
+  "Display session BUFFER in a window other than the selected one; return it.
+What is displayed is the shell or its viewport, as
+`agent-shell-deck-compat-view-buffer' chooses.  Uses the action from
+`agent-shell-deck-display-action-functions', if any, with
+`inhibit-same-window' added.  With ROUTE, the action may send BUFFER to
+another tab (see `agent-shell-deck--show'); without, it stays in this
+one, for callers that keep the selected window."
   (let* ((action (or (agent-shell-deck--display-action (and route buffer)) '(nil)))
-         (action (cons (car action) (cons '(inhibit-same-window . t) (cdr action)))))
+         (action (cons (car action) (cons '(inhibit-same-window . t) (cdr action))))
+         (view (agent-shell-deck-compat-view-buffer buffer)))
     (if (agent-shell-deck--routed-p action)
         (let ((display-buffer-overriding-action action))
-          (display-buffer buffer))
-      (display-buffer buffer action))))
+          (display-buffer view))
+      (display-buffer view action))))
 
 ;;;###autoload
 (define-minor-mode agent-shell-deck-mode
@@ -1014,13 +1017,17 @@ point, else the current project root, else `default-directory'."
 
 (defun agent-shell-deck--show (buffer)
   "Display shell BUFFER as configured and select its window.
-An action sending BUFFER to its project's tab overrides the user's
-`display-buffer-alist', which would otherwise keep it in this tab."
-  (let ((action (agent-shell-deck--display-action buffer)))
+What is displayed is the shell or its viewport, as
+`agent-shell-deck-compat-view-buffer' chooses; the action is chosen
+for the shell, whose directory names its project.  An action sending
+BUFFER to its project's tab overrides the user's `display-buffer-alist',
+which would otherwise keep it in this tab."
+  (let ((action (agent-shell-deck--display-action buffer))
+        (view (agent-shell-deck-compat-view-buffer buffer)))
     (if (agent-shell-deck--routed-p action)
         (let ((display-buffer-overriding-action action))
-          (agent-shell-deck-compat-display buffer))
-      (agent-shell-deck-compat-display buffer action))))
+          (agent-shell-deck-compat-display view))
+      (agent-shell-deck-compat-display view action))))
 
 ;;;###autoload
 (defun agent-shell-deck-visit (buffer)

@@ -39,7 +39,15 @@
                ((symbol-function 'agent-shell-deck-compat-shell-p)
                 (lambda (b) (and (buffer-live-p b) (assq b agent-shell-deck-test--fake) t)))
                ((symbol-function 'agent-shell-deck-compat-shell-for-buffer)
-                (lambda (b) (and (buffer-live-p b) (assq b agent-shell-deck-test--fake) b)))
+                (lambda (b)
+                  (and (buffer-live-p b)
+                       (if (assq b agent-shell-deck-test--fake)
+                           b
+                         (car (seq-find (lambda (entry)
+                                          (eq (plist-get (cdr entry) :viewport) b))
+                                        agent-shell-deck-test--fake))))))
+               ((symbol-function 'agent-shell-deck-compat-view-buffer)
+                #'agent-shell-deck-test--view-buffer)
                ((symbol-function 'agent-shell-deck-compat-status)
                 (lambda (b) (agent-shell-deck-test--get b :status)))
                ((symbol-function 'agent-shell-deck-compat-initialized-p)
@@ -61,8 +69,22 @@
                ((symbol-function 'agent-shell-deck--schedule-update) #'ignore))
        (unwind-protect (progn ,@body)
          (dolist (entry agent-shell-deck-test--fake)
-           (when (buffer-live-p (car entry))
-             (kill-buffer (car entry))))))))
+           (dolist (buffer (list (car entry) (plist-get (cdr entry) :viewport)))
+             (when (buffer-live-p buffer)
+               (kill-buffer buffer))))))))
+
+(defun agent-shell-deck-test--view-buffer (buffer)
+  "Return the buffer showing fake shell BUFFER, as the compat layer does.
+With `agent-shell-prefer-viewport-interaction', that is its viewport,
+created on first use in a directory unrelated to the shell's."
+  (if (not agent-shell-prefer-viewport-interaction)
+      buffer
+    (or (agent-shell-deck-test--get buffer :viewport)
+        (let ((viewport (generate-new-buffer (concat (buffer-name buffer) " [viewport]"))))
+          (with-current-buffer viewport
+            (setq default-directory temporary-file-directory))
+          (agent-shell-deck-test--put buffer :viewport viewport)
+          viewport))))
 
 (defun agent-shell-deck-test--shell (name &rest plist)
   "Create fake shell buffer NAME with upstream state PLIST; track it."
@@ -212,6 +234,27 @@
           (switch-to-buffer shell)
           (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
           (should (eq (agent-shell-deck-test--state shell) 'unread)))))))
+
+(ert-deftest agent-shell-deck-test-visit-shows-viewport-when-preferred ()
+  ;; With agent-shell's viewport preference the deck shows the viewport,
+  ;; also when the shell itself is visible already.
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (save-window-excursion
+        (delete-other-windows)
+        (switch-to-buffer "*scratch*")
+        (let ((agent-shell-prefer-viewport-interaction nil))
+          (agent-shell-deck-visit shell)
+          (should (eq (window-buffer) shell))
+          (should-not (agent-shell-deck-test--get shell :viewport)))
+        (let ((agent-shell-prefer-viewport-interaction t))
+          (agent-shell-deck-visit shell)
+          (should (eq (window-buffer) (agent-shell-deck-test--get shell :viewport)))
+          (delete-other-windows)
+          (switch-to-buffer "*scratch*")
+          (let ((window (agent-shell-deck--display-other-window shell)))
+            (should (eq (window-buffer window) (agent-shell-deck-test--get shell :viewport)))
+            (should-not (eq window (selected-window)))))))))
 
 (ert-deftest agent-shell-deck-test-acknowledge-on-visit ()
   (agent-shell-deck-test--with-fake

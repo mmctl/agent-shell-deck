@@ -713,17 +713,25 @@ the warning texts reported."
   (should-not (agent-shell-deck-dashboard-group nil)))
 
 (ert-deftest agent-shell-deck-test-session-label ()
-  (let ((label (lambda (name)
+  (let ((label (lambda (name project)
                  (substring-no-properties
                   (agent-shell-deck-dashboard--label
-                   (agent-shell-deck-session--create :name name :directory "/tmp/"))))))
-    (should (equal (funcall label "Claude Agent @ agent-shell-deck") "Claude"))
-    (should (equal (funcall label "Claude Agent @ agent-shell-deck<2>") "Claude<2>"))
-    (should (equal (funcall label "Claude Code Agent @ my project") "Claude Code"))
-    (should (equal (funcall label "claude-agent @ my-project<3>") "claude<3>"))
-    (should (equal (funcall label "claude-agent @ my-project") "claude"))
-    (should (equal (funcall label "invoice export") "invoice export"))
-    (should (equal (funcall label "Agent @ x") "Agent @ x"))))
+                   (agent-shell-deck-session--create
+                    :name name :directory "/tmp/"
+                    :location (agent-shell-deck-location--create :name project)))))))
+    (should (equal (funcall label "Claude Agent @ agent-shell-deck" "agent-shell-deck") "Claude"))
+    (should (equal (funcall label "Claude Agent @ agent-shell-deck<2>" "agent-shell-deck")
+                   "Claude<2>"))
+    (should (equal (funcall label "Claude Code Agent @ my project" "my project") "Claude Code"))
+    (should (equal (funcall label "claude-agent @ my-project<3>" "my-project") "claude<3>"))
+    (should (equal (funcall label "claude-agent @ my-project" "my-project") "claude"))
+    (should (equal (funcall label "invoice export" "x") "invoice export"))
+    (should (equal (funcall label "Agent @ x" "x") "Agent @ x"))
+    ;; The name says more than the heading: agent-shell named the
+    ;; project otherwise (projectile, a worktree), or there is none.
+    (should (equal (funcall label "Claude Agent @ api" "item") "Claude Agent @ api"))
+    (should (equal (funcall label "Claude Agent @ topic<2>" "repo") "Claude Agent @ topic<2>"))
+    (should (equal (funcall label "Claude Agent @ tmp" nil) "Claude Agent @ tmp"))))
 
 ;;;; Locations
 

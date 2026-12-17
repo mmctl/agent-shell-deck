@@ -72,7 +72,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   glyph, the session and its title, and headings keep their counts in
   view.
 - agent-shell's default buffer names are shortened to the agent name and
-  `<N>` suffix.
+  `<N>` suffix, when the project they name is the group heading's.
 - The linked-worktree marker `⑂` precedes the branch name, so it
   survives truncation.
 

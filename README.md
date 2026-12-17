@@ -149,7 +149,7 @@ Columns: State, Session, Title (or the reason for a failure), Branch
 session's last state-changing event: input, turn end, request, answer,
 error or exit).  Session is the buffer name, except that agent-shell's
 default names (`Claude Agent @ my-project<2>`) are shortened to the
-agent and suffix (`Claude<2>`), since the heading names the project.
+agent and suffix (`Claude<2>`) when the heading names the same project.
 
 Columns are as wide as their contents need and the title takes the rest
 of the window.  When the window is too narrow for a title of 32

@@ -185,11 +185,17 @@ Absolute times stay correct between redraws, unlike ages."
   "Return the short name of SESSION.
 agent-shell's default buffer names, \"<Agent> Agent @ <project>\" and
 its kebab-case variant, repeat the project of the group heading, so
-only the agent name and any <N> suffix are kept.  Other names, such as
-ones given with `agent-shell-deck-rename', are kept whole."
-  (let ((name (agent-shell-deck-session-name session)))
+only the agent name and any <N> suffix are kept.  A name whose project
+differs from the heading's, as agent-shell may name it after projectile
+or a linked worktree, is kept whole, as are other names, such as ones
+given with `agent-shell-deck-rename'."
+  (let ((name (agent-shell-deck-session-name session))
+        (project (agent-shell-deck-location-name (agent-shell-deck-session-location session))))
     (propertize
-     (if (string-match "\\`\\(.+?\\)\\(?: Agent\\|-agent\\) @ .*?\\(<[0-9]+>\\)?\\'" name)
+     (if (and project
+              (string-match (concat "\\`\\(.+?\\)\\(?: Agent\\|-agent\\) @ "
+                                    (regexp-quote project) "\\(<[0-9]+>\\)?\\'")
+                            name))
          (concat (match-string 1 name) (match-string 2 name))
        name)
      'help-echo (format "%s\n%s" name (abbreviate-file-name

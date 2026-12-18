@@ -1151,6 +1151,30 @@ Only the files location detection reads are written."
           (dotimes (_ 4) (agent-shell-deck-next))))
       (should (equal (reverse shown) (list p u1 u2 p))))))
 
+(ert-deftest agent-shell-deck-test-bulk-commands-skip-sessions-killed-meanwhile ()
+  ;; A session may be killed while the confirmation is open.
+  (agent-shell-deck-test--with-fake
+    (let ((a (agent-shell-deck-test--shell "a" :status 'busy))
+          (b (agent-shell-deck-test--shell "b" :status 'busy))
+          (interrupted nil)
+          (restarted nil)
+          (said nil))
+      (cl-letf (((symbol-function 'agent-shell-deck-compat-interrupt)
+                 (lambda (buffer &rest _) (push buffer interrupted)))
+                ((symbol-function 'y-or-n-p) (lambda (&rest _) (kill-buffer b) t)))
+        (agent-shell-deck-interrupt (list a b))
+        (should (equal interrupted (list a))))
+      (let ((c (agent-shell-deck-test--shell "c")))
+        (cl-letf (((symbol-function 'agent-shell-deck-compat-restart)
+                   (lambda (buffer &optional _) (push buffer restarted)))
+                  ((symbol-function 'y-or-n-p) (lambda (&rest _) (kill-buffer c) t))
+                  ((symbol-function 'message)
+                   (lambda (format &rest args) (setq said (apply #'format-message format args)))))
+          (agent-shell-deck-test--put a :status 'ready)
+          (agent-shell-deck-reload (list a c))
+          (should (equal restarted (list a)))
+          (should (string-match-p "not restarted: c: killed" said)))))))
+
 (ert-deftest agent-shell-deck-test-next-with-nothing-waiting ()
   (agent-shell-deck-test--with-fake
     (agent-shell-deck-test--shell "idle")

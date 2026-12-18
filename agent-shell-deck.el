@@ -1144,16 +1144,23 @@ not restarted."
          (ids (mapcar (lambda (buffer)
                         (cons buffer (unless fresh (agent-shell-deck-compat-session-id buffer))))
                       (seq-remove (lambda (b) (assq b skipped)) buffers)))
-         (discarded (mapcar #'car (seq-remove #'cdr ids))))
+         (discarded (mapcar #'car (seq-remove #'cdr ids)))
+         (names (mapcar (lambda (buffer) (cons buffer (buffer-name buffer))) buffers)))
     (when (and discarded
                (not (y-or-n-p (format "Discard the conversation%s in %s and start anew? "
                                       (if (cdr discarded) "s" "")
                                       (mapconcat #'buffer-name discarded ", ")))))
       (user-error "Cancelled"))
+    ;; Sessions killed while the question was open are gone.
+    (dolist (entry ids)
+      (unless (buffer-live-p (car entry))
+        (push (cons (alist-get (car entry) names) "killed") skipped)))
+    (setq ids (seq-filter (lambda (entry) (buffer-live-p (car entry))) ids))
     (if (not several)
-        (let ((display-buffer-overriding-action
-               (or (agent-shell-deck--display-action) display-buffer-overriding-action)))
-          (agent-shell-deck-compat-restart (car buffers) (cdar ids)))
+        (when ids
+          (let ((display-buffer-overriding-action
+                 (or (agent-shell-deck--display-action) display-buffer-overriding-action)))
+            (agent-shell-deck-compat-restart (caar ids) (cdar ids))))
       (let ((action (or (agent-shell-deck--display-action) '(nil)))
             (restarted 0))
         (let ((display-buffer-overriding-action
@@ -1203,7 +1210,8 @@ sessions `agent-shell-deck--targets' chooses."
       (agent-shell-deck-compat-interrupt (car working)))
      ((y-or-n-p (format "Interrupt %d agents (%s)? " (length working)
                         (mapconcat #'buffer-name working ", ")))
-      (dolist (buffer working)
+      ;; Sessions killed while the question was open are gone.
+      (dolist (buffer (seq-filter #'buffer-live-p working))
         (agent-shell-deck-compat-interrupt buffer t))))))
 
 (defun agent-shell-deck-kill (buffers)

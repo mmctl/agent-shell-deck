@@ -347,11 +347,16 @@ zero-delay timer after relevant events, passing fresh session snapshots.
   whose HEAD is the commit the new one starts from.  If the agent fails
   to start, the error names the worktree that was created.
 - `agent-shell-deck-worktree-remove`: never the main worktree, never a
-  path Git does not list as a worktree.  Refuses a worktree with
-  modified or untracked files (including agent-shell transcripts) before
-  touching anything; otherwise names and kills the sessions inside it
-  after one confirmation, then runs `git worktree remove` without
-  `--force`.  Ignored files go with the worktree; branches are kept.
+  path Git does not list as a worktree.  Refuses, before touching
+  anything, a worktree Git would refuse or that would lose work:
+  modified or untracked files (all of them, whatever
+  `status.showUntrackedFiles` says), files under `.agent-shell/` even
+  when ignored (agent-shell adds it to `.git/info/exclude`, which linked
+  worktrees share), a lock, or submodules.  Otherwise names the sessions
+  inside it in one confirmation, checks again (agents may write
+  meanwhile), kills them, then runs `git worktree remove` without
+  `--force`.  Other ignored files go with the worktree; branches are
+  kept.
 - `agent-shell-deck-worktree-status`: Magit if installed, else `vc-dir`.
 - Git is run with an argument list, stdout and stderr kept apart, and
   `GIT_DIR`/`GIT_WORK_TREE` cleared.

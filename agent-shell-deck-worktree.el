@@ -135,22 +135,31 @@ remote, instead."
                          (if remote "refs/remotes" "refs/heads"))
                         "\n" t)))
 
-(defun agent-shell-deck-worktree--worktree-heads (root)
-  "Return (WORKTREE . COMMIT) for the worktrees of the repository at ROOT.
-The main worktree comes first.  Worktrees whose directory is gone,
-which Git calls prunable, are left out."
+(defun agent-shell-deck-worktree--worktree-entries (root)
+  "Return the worktrees of the repository at ROOT as (DIRECTORY . LINES).
+LINES are the other lines Git lists for the worktree, such as
+\"HEAD <commit>\" or \"locked\".  The main worktree comes first.
+Worktrees whose directory is gone, which Git calls prunable, are left
+out."
   (delq nil
         (mapcar (lambda (entry)
                   (unless (string-match-p "^prunable" entry)
                     (let ((lines (split-string entry "\n")))
                       (cons (file-name-as-directory
                              (string-remove-prefix "worktree " (car lines)))
-                            (seq-some (lambda (line) (and (string-prefix-p "HEAD " line)
-                                                          (substring line 5)))
-                                      lines)))))
+                            (cdr lines)))))
                 (split-string (agent-shell-deck-worktree--git-ok
                                root "worktree" "list" "--porcelain")
                               "\n\n" t))))
+
+(defun agent-shell-deck-worktree--worktree-heads (root)
+  "Return (WORKTREE . COMMIT) for the worktrees of the repository at ROOT.
+The main worktree comes first; prunable worktrees are left out."
+  (mapcar (pcase-lambda (`(,tree . ,lines))
+            (cons tree (seq-some (lambda (line) (and (string-prefix-p "HEAD " line)
+                                                     (substring line 5)))
+                                 lines)))
+          (agent-shell-deck-worktree--worktree-entries root)))
 
 (defun agent-shell-deck-worktree--worktrees (root)
   "Return the existing worktree roots of the repository at ROOT, main first."
@@ -172,10 +181,39 @@ as an option."
     (list "worktree" "add" "--end-of-options" (expand-file-name path) branch)))
 
 (defun agent-shell-deck-worktree--uncommitted (root)
-  "Return the number of uncommitted changes in the worktree at ROOT."
+  "Return the number of uncommitted changes in the worktree at ROOT.
+Every untracked file counts, and submodule changes, whatever the
+repository's status settings."
   (length (split-string (agent-shell-deck-worktree--git-ok
-                         root "status" "--porcelain")
+                         root "status" "--porcelain" "--untracked-files=all"
+                         "--ignore-submodules=none")
                         "\n" t)))
+
+(defun agent-shell-deck-worktree--removal-blockers (root path)
+  "Return why the worktree at PATH of the repository at ROOT must stay.
+Return a list of reasons, or nil if Git can remove it without losing
+anything but ignored build output.  Checked before sessions are
+killed, since Git refusing afterwards would leave them killed for
+nothing."
+  (let ((dirty (agent-shell-deck-worktree--uncommitted path))
+        (lines (cdr (seq-find (lambda (entry) (file-equal-p (car entry) path))
+                              (agent-shell-deck-worktree--worktree-entries root)))))
+    (delq nil
+          (list
+           (when (> dirty 0)
+             (format "%d modified or untracked file%s" dirty (if (= dirty 1) "" "s")))
+           ;; agent-shell ignores .agent-shell/ through .git/info/exclude,
+           ;; which linked worktrees share; Git would delete transcripts.
+           (unless (string-empty-p
+                    (agent-shell-deck-worktree--git-ok
+                     path "status" "--porcelain" "--ignored=matching"
+                     "--untracked-files=all" "--" ".agent-shell"))
+             "agent-shell files in .agent-shell/, which Git ignores and would delete")
+           (when (seq-some (lambda (line) (string-match-p "\\`locked\\b" line)) lines)
+             "it is locked")
+           (when (string-match-p "^160000 "
+                                 (agent-shell-deck-worktree--git-ok path "ls-files" "--stage"))
+             "it contains submodules, which Git does not remove")))))
 
 (defun agent-shell-deck-worktree--left-behind (root revision)
   "Describe the uncommitted changes a worktree from REVISION would lack.
@@ -197,6 +235,13 @@ gives nil."
                 (agent-shell-deck-worktree--worktree-heads root)))))
 
 ;;;; Commands
+
+(defun agent-shell-deck-worktree--check-removable (root path qualifier)
+  "Signal a user error if the worktree at PATH of ROOT cannot be removed.
+QUALIFIER follows \"cannot be removed\" in the message."
+  (when-let* ((reasons (agent-shell-deck-worktree--removal-blockers root path)))
+    (user-error "Worktree %s cannot be removed%s: %s; nothing was changed"
+                (abbreviate-file-name path) qualifier (string-join reasons ", "))))
 
 (defun agent-shell-deck-worktree-create (root branch path &optional base)
   "Create a worktree of the repository at ROOT at PATH for BRANCH.
@@ -296,13 +341,14 @@ already on the commit the new one starts from are reported."
 ;;;###autoload
 (defun agent-shell-deck-worktree-remove (path)
   "Remove the linked worktree at PATH after confirmation.
-The main worktree is never removed.  A worktree with modified or
-untracked files is refused before anything happens, including files
-agents leave behind such as agent-shell transcripts; commit, move or
-delete them first.  Otherwise, the sessions running in the worktree are
-named in the confirmation and killed, and `git worktree remove' runs
-without --force.  Files ignored by Git are deleted with the worktree.
-The branch is kept.
+The main worktree is never removed.  A worktree is refused before
+anything happens if it has modified or untracked files, agent-shell
+files in .agent-shell/ (transcripts, even where Git ignores them), a
+lock or submodules; commit, move or delete the files first.  Otherwise,
+the sessions running in the worktree are named in the confirmation, the
+checks are repeated, the sessions are killed and `git worktree remove'
+runs without --force.  Other files ignored by Git, such as build
+output, are deleted with the worktree.  The branch is kept.
 
 Interactively, PATH is the worktree of the session at point, or read."
   (interactive (list (agent-shell-deck-worktree--read-path)))
@@ -316,12 +362,7 @@ Interactively, PATH is the worktree of the session at point, or read."
                       (agent-shell-deck-worktree--worktrees root))
       (user-error "Not a worktree of %s: %s" (abbreviate-file-name root)
                   (abbreviate-file-name path)))
-    ;; Check before killing sessions: Git would refuse anyway, and the
-    ;; sessions must survive a refusal.
-    (let ((dirty (agent-shell-deck-worktree--uncommitted path)))
-      (when (> dirty 0)
-        (user-error "Worktree %s has %d modified or untracked file%s; nothing was changed"
-                    (abbreviate-file-name path) dirty (if (= dirty 1) "" "s"))))
+    (agent-shell-deck-worktree--check-removable root path "")
     (when (yes-or-no-p
            (format "Remove worktree %s (branch kept, ignored files deleted)%s? "
                    (abbreviate-file-name path)
@@ -329,6 +370,8 @@ Interactively, PATH is the worktree of the session at point, or read."
                        (format ", killing session%s %s" (if (cdr sessions) "s" "")
                                (mapconcat #'agent-shell-deck-session-name sessions ", "))
                      "")))
+      ;; Agents may have written while the question was open.
+      (agent-shell-deck-worktree--check-removable root path " any more")
       (dolist (session sessions)
         (unless (kill-buffer (agent-shell-deck-session-buffer session))
           (user-error "Session %s was not killed; worktree kept"

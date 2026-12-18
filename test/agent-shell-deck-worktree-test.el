@@ -142,6 +142,72 @@
                          (buffer-string))
                        "changed\n"))))))
 
+(defmacro agent-shell-deck-test--with-doomed-worktree (vars &rest body)
+  "Bind VARS (REPO PATH SHELL) to a repository, a linked worktree of it
+and a fake session in that worktree, then run BODY."
+  (declare (indent 1))
+  (pcase-let ((`(,repo ,path ,shell) vars))
+    `(agent-shell-deck-test--with-repo ,repo
+       (agent-shell-deck-test--with-fake
+         (let* ((,path (agent-shell-deck-worktree-create
+                        ,repo "topic" (agent-shell-deck-worktree-sibling-location ,repo "topic")
+                        "main"))
+                (,shell (agent-shell-deck-test--shell "s")))
+           (with-current-buffer ,shell (setq default-directory ,path))
+           ,@body)))))
+
+(defun agent-shell-deck-test--refuses-removal (path shell)
+  "Assert that removing the worktree at PATH is refused, keeping SHELL.
+The refusal must come before the confirmation, which is never asked."
+  (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) (error "Should not ask"))))
+    (should-error (agent-shell-deck-worktree-remove path) :type 'user-error))
+  (should (buffer-live-p shell))
+  (should (file-directory-p path)))
+
+(ert-deftest agent-shell-deck-worktree-test-remove-keeps-ignored-transcripts ()
+  ;; agent-shell excludes .agent-shell/ through .git/info/exclude, which
+  ;; every linked worktree shares, so transcripts are ignored files.
+  (agent-shell-deck-test--with-doomed-worktree (repo path shell)
+    (with-temp-file (expand-file-name ".git/info/exclude" repo) (insert "/.agent-shell/\n"))
+    (make-directory (expand-file-name ".agent-shell/transcripts" path) t)
+    (with-temp-file (expand-file-name ".agent-shell/transcripts/t.md" path) (insert "x"))
+    (agent-shell-deck-test--refuses-removal path shell)
+    (should (file-exists-p (expand-file-name ".agent-shell/transcripts/t.md" path)))))
+
+(ert-deftest agent-shell-deck-worktree-test-remove-sees-untracked-despite-config ()
+  (agent-shell-deck-test--with-doomed-worktree (repo path shell)
+    (agent-shell-deck-worktree--git-ok repo "config" "status.showUntrackedFiles" "no")
+    (with-temp-file (expand-file-name "notes.txt" path) (insert "x"))
+    (agent-shell-deck-test--refuses-removal path shell)
+    (should (file-exists-p (expand-file-name "notes.txt" path)))))
+
+(ert-deftest agent-shell-deck-worktree-test-remove-locked-refused-first ()
+  ;; Git refuses a locked worktree; the sessions must not be killed first.
+  (agent-shell-deck-test--with-doomed-worktree (repo path shell)
+    (agent-shell-deck-worktree--git-ok repo "worktree" "lock" path)
+    (agent-shell-deck-test--refuses-removal path shell)))
+
+(ert-deftest agent-shell-deck-worktree-test-remove-with-submodule-refused-first ()
+  ;; Git refuses a worktree containing submodules; as above.
+  (agent-shell-deck-test--with-doomed-worktree (repo path shell)
+    (agent-shell-deck-worktree--git-ok
+     path "update-index" "--add" "--cacheinfo"
+     (concat "160000," (agent-shell-deck-worktree--git-ok repo "rev-parse" "HEAD") ",sub"))
+    (agent-shell-deck-worktree--git-ok path "commit" "-q" "-m" "submodule")
+    (make-directory (expand-file-name "sub" path))
+    (agent-shell-deck-test--refuses-removal path shell)))
+
+(ert-deftest agent-shell-deck-worktree-test-remove-rechecks-after-confirming ()
+  ;; An agent may write while the confirmation is open.
+  (agent-shell-deck-test--with-doomed-worktree (repo path shell)
+    (cl-letf (((symbol-function 'yes-or-no-p)
+               (lambda (_)
+                 (with-temp-file (expand-file-name "late.txt" path) (insert "x"))
+                 t)))
+      (should-error (agent-shell-deck-worktree-remove path) :type 'user-error))
+    (should (buffer-live-p shell))
+    (should (file-exists-p (expand-file-name "late.txt" path)))))
+
 (ert-deftest agent-shell-deck-worktree-test-remove-kills-sessions-after-confirming ()
   (agent-shell-deck-test--with-repo repo
     (agent-shell-deck-test--with-fake

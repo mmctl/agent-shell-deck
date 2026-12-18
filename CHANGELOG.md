@@ -82,6 +82,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Removing a worktree no longer deletes agent-shell transcripts that Git
+  ignores (agent-shell adds `.agent-shell/` to `.git/info/exclude`), or
+  untracked files hidden by `status.showUntrackedFiles`.  A locked
+  worktree, or one with submodules, is refused before its sessions are
+  killed, and the checks are repeated after the confirmation.
 - A failure reason or session title spanning several lines no longer
   splits its row or completion candidate; its first non-blank line is
   shown.

@@ -222,11 +222,12 @@ out where you are) and a directory (default:
 in it.  Uncommitted changes are not carried over; the command reports
 those left in worktrees on the starting commit.
 
-`agent-shell-deck-worktree-remove` refuses a worktree with modified or
-untracked files, agent-shell transcripts included, before touching
-anything.  Otherwise it confirms, naming the sessions it will kill, and
-runs `git worktree remove` without `--force`.  Ignored files go with
-the worktree; the branch stays.
+`agent-shell-deck-worktree-remove` refuses, before touching anything, a
+worktree with modified or untracked files, agent-shell files in
+`.agent-shell/` (even where Git ignores them), a lock or submodules.
+Otherwise it confirms, naming the sessions it will kill, checks again,
+and runs `git worktree remove` without `--force`.  Other ignored files,
+such as build output, go with the worktree; the branch stays.
 
 Worktrees separate source trees; they are **not** a security boundary.
 

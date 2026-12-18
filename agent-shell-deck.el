@@ -534,9 +534,14 @@ session."
                               text)
                       :urgency 'normal
                       :actions '("default" "Visit")
-                      :on-action (lambda (_id _key) (agent-shell-deck--desktop-visit buffer))
-                      :on-close (lambda (id _reason) (agent-shell-deck--desktop-forget buffer id))
-                      (and previous (list :replaces-id previous)))))
+                      ;; A replacement keeps the id and its handlers;
+                      ;; notifications.el would add another pair per call.
+                      (if previous
+                          (list :replaces-id previous)
+                        (list :on-action (lambda (_id _key)
+                                           (agent-shell-deck--desktop-visit buffer))
+                              :on-close (lambda (id _reason)
+                                          (agent-shell-deck--desktop-forget buffer id)))))))
       ;; notifications.el reports a failed call itself and returns nil.
       (when id
         (setf (alist-get buffer agent-shell-deck--desktop-notifications) id)))))

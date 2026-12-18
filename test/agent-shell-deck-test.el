@@ -585,6 +585,20 @@ is routed to `agent-shell-deck-notify-desktop'."
         (should (= (length popups) 2))
         (should (= capability-queries 1))))))
 
+(ert-deftest agent-shell-deck-test-desktop-replacement-adds-no-handlers ()
+  ;; notifications.el keeps a handler entry per call, and a replacement
+  ;; keeps the popup's id, so handlers given again would pile up.
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--with-desktop
+        (agent-shell-deck-test--event shell 'error :message "one")
+        (agent-shell-deck-test--event shell 'error :message "two")
+        (should (= (length popups) 2))
+        (should (eq (car (nth 0 popups)) (car (nth 1 popups))))
+        (should (plist-get (cdr (nth 1 popups)) :on-action))
+        (should-not (plist-member (cdr (nth 0 popups)) :on-action))
+        (should-not (plist-member (cdr (nth 0 popups)) :on-close))))))
+
 (ert-deftest agent-shell-deck-test-desktop-escapes-markup ()
   (agent-shell-deck-test--with-fake
     (let ((shell (agent-shell-deck-test--shell "s")))

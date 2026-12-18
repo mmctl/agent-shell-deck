@@ -280,7 +280,9 @@ set `agent-shell-deck-mode-line` to nil and use
   `.git` with linked worktrees beside it), submodules or
   `--separate-git-dir`.
 - A workspace tab moved to another frame loses its sidebar; run the
-  workspace command again.
+  workspace command again.  Deleting a frame with workspace tabs leaves
+  their sidebar buffers behind (not redrawn); kill them, or close the
+  tabs first.
 - On Wayland, clicking a notification may not raise the frame.
 - In a terminal that does not report focus, desktop notifications appear
   while you use Emacs.

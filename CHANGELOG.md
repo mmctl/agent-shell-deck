@@ -83,6 +83,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `M-x customize-group RET agent-shell-deck` shows the dashboard,
+  workspace and worktree options before those files are loaded.
 - Installing with `package-vc-install` no longer byte-compiles the
   tests, which failed to load.
 - Restarting a session (`R`) keeps its directory; agent-shell's restart

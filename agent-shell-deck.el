@@ -62,6 +62,15 @@
   :group 'agent-shell
   :prefix "agent-shell-deck-")
 
+;; The other files' options belong to this group; `customize-group'
+;; loads these files to show them.
+;;;###autoload
+(custom-add-load 'agent-shell-deck 'agent-shell-deck-dashboard)
+;;;###autoload
+(custom-add-load 'agent-shell-deck 'agent-shell-deck-workspace)
+;;;###autoload
+(custom-add-load 'agent-shell-deck 'agent-shell-deck-worktree)
+
 (defcustom agent-shell-deck-acknowledge-on-visit t
   "Whether selecting a session's window acknowledges it.
 When non-nil, a session marked as unread or failed is acknowledged as

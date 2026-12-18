@@ -65,8 +65,9 @@ point.
 
 **Sending.**  `s` sends without showing the shells.  A session in a
 turn gets the prompt as `agent-shell-busy-submit-default-function` says
-(queued by default, or steered into the turn).  Skipped: exited and
-starting sessions, and idle ones with unsent text at their prompt,
+(queued by default, or steered into the turn).  Skipped: exited
+sessions, those without an agent session (starting, or failed to
+start), and idle ones with unsent text at their prompt,
 which agent-shell would send along.  The echo area reports what
 happened to each.  Sending counts as new input, so it clears `review`
 and `failed`.

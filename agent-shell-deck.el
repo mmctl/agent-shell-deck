@@ -1287,9 +1287,9 @@ SEVERAL is non-nil if there were several targets.  OUTCOMES is a list of
   "Send PROMPT to the agents of sessions BUFFERS, without showing them.
 An agent in a turn gets PROMPT as `agent-shell-busy-submit-default-function'
 decides, by default queued until the turn ends.  Sessions are skipped
-if their agent exited or is still starting, or if they are idle with
-input typed but not sent at their prompt, which agent-shell would send
-along.  Sending to several sessions is confirmed first.  A summary
+if their agent exited or has no session (starting, or failed to start),
+or if they are idle with input typed but not sent at their prompt,
+which agent-shell would send along.  Sending to several sessions is confirmed first.  A summary
 names the sessions skipped and why.
 
 Interactively, act on the sessions `agent-shell-deck--targets' chooses

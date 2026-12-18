@@ -313,7 +313,7 @@ be checked.  The check and the submission run without yielding."
             ('agent-shell-busy-submit-steer (if steering 'steered 'queued))
             (_ 'handed)))
       (unless (agent-shell-session-id :shell-buffer buffer)
-        (user-error "Agent still starting"))
+        (user-error "No agent session yet (starting, or it failed to start)"))
       (pcase (agent-shell-deck-compat-draft buffer)
         ('unknown (user-error "Cannot check for unsent input (agent-shell changed)"))
         ('nil (agent-shell-insert :text text :submit t :no-focus t :shell-buffer buffer)

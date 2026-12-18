@@ -506,7 +506,7 @@ Submitting displays the shell; a shell being looked at is not marked."
                      (lambda (format &rest args)
                        (push (apply #'format-message format args) messages))))
             (agent-shell-deck-send (list shell) "early"))
-          (should (string-match-p "skipped 1: .*: Agent still starting" (car messages))))
+          (should (string-match-p "skipped 1: .*: No agent session yet (starting, or it failed to start)" (car messages))))
       (when (buffer-live-p shell)
         (let ((kill-buffer-query-functions nil))
           (kill-buffer shell)))

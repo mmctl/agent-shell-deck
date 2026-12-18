@@ -1324,10 +1324,10 @@ and read PROMPT in the minibuffer."
     (message "%s" (agent-shell-deck--send-report
                    (cdr buffers) (nreverse outcomes) (nreverse skipped)))))
 
-;;;###autoload
 (defvar agent-shell-deck--next-order nil
   "The sessions needing attention when `agent-shell-deck-next' last ran.")
 
+;;;###autoload
 (defun agent-shell-deck-next ()
   "Visit the next session that needs attention.
 Sessions are visited in order of urgency, then waiting time; repeating

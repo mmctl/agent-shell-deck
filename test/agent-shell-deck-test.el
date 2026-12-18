@@ -1485,6 +1485,16 @@ Read from the header string `tabulated-list' builds, as
   (mapconcat (lambda (part) (if (stringp part) (substring-no-properties part) ""))
              (ensure-list header-line-format) ""))
 
+(ert-deftest agent-shell-deck-test-dashboard-point-stays-when-row-goes ()
+  ;; Killing or restarting the session at point removes its row; point
+  ;; stays on the same line instead of going to the top.
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--goto "Claude<2>")
+    (let ((line (line-number-at-pos)))
+      (kill-buffer (tabulated-list-get-id))
+      (agent-shell-deck-dashboard--print)
+      (should (= (line-number-at-pos) line)))))
+
 (ert-deftest agent-shell-deck-test-hidden-dashboard-keeps-window-point ()
   ;; Redrawing erases the buffer, which would send the point a window
   ;; keeps for a dashboard it no longer shows (in another tab, or in

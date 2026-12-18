@@ -481,7 +481,8 @@ keeps its session (or line, on a heading) at the same screen line."
                                (when-let* ((group (agent-shell-deck-dashboard--heading-group)))
                                  (cons 'group group))
                                (line-number-at-pos))
-                           (count-screen-lines (window-start) (pos-bol)))))
+                           (count-screen-lines (window-start) (pos-bol))
+                           (line-number-at-pos))))
                  (get-buffer-window-list nil nil t)))
         (sessions (agent-shell-deck-dashboard--listed
                    (or sessions (agent-shell-deck-sessions))))
@@ -505,12 +506,16 @@ keeps its session (or line, on a heading) at the same screen line."
                  (substitute-command-keys
                   "No agent-shell sessions.  \\<agent-shell-deck-dashboard-mode-map>\
 \\[agent-shell-deck-new] starts one.\n")))))
-    (pcase-dolist (`(,window ,row ,offset) positions)
+    (pcase-dolist (`(,window ,row ,offset ,line) positions)
       (when (window-live-p window)
-        (when-let* ((pos (agent-shell-deck-dashboard--find row)))
-          (with-selected-window window
-            (goto-char pos)
-            (recenter offset)))))))
+        (with-selected-window window
+          ;; A row that is gone (its session killed or restarted) leaves
+          ;; point on the same line, or the last one.
+          (goto-char (or (agent-shell-deck-dashboard--find row)
+                         (progn (goto-char (point-min))
+                                (forward-line (1- line))
+                                (point))))
+          (recenter offset))))))
 
 (defun agent-shell-deck-dashboard--find (row)
   "Return the position of ROW.

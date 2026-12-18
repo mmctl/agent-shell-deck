@@ -90,6 +90,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Restarting a session (`R`) keeps its directory; agent-shell's restart
   started it again in the project root, or wherever
   `agent-shell-cwd-function` said.
+- An error in a `project-find-functions` backend is reported once per
+  directory, which is grouped with no project, instead of stopping
+  every update.
 - Repeated `j` goes on through the sessions needing you instead of
   returning to the first after each one it acknowledged.
 - The dashboard and the sidebar keep their position while shown in

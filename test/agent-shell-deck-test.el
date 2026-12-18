@@ -1026,6 +1026,23 @@ Only the files location detection reads are written."
         (should (equal (agent-shell-deck--git-branch (agent-shell-deck-location-gitdir location))
                        "pinned"))))))
 
+(ert-deftest agent-shell-deck-test-location-survives-failing-project-backend ()
+  ;; Location lookup runs inside every update; a backend in
+  ;; `project-find-functions' that signals must not stop them all.
+  (agent-shell-deck-test--with-dir dir
+    (let ((repo (agent-shell-deck-test--repo dir "repo"))
+          (project-find-functions (list (lambda (_) (error "Backend broke"))))
+          (warnings nil))
+      (cl-letf (((symbol-function 'display-warning)
+                 (lambda (_type message &rest _) (push message warnings))))
+        (let ((location (agent-shell-deck-location repo)))
+          (should-not (agent-shell-deck-location-root location))
+          (should (equal (agent-shell-deck--git-branch (agent-shell-deck-location-gitdir location))
+                         "main")))
+        (agent-shell-deck-location repo))
+      (should (= (length warnings) 1))
+      (should (string-match-p "Backend broke" (car warnings))))))
+
 (ert-deftest agent-shell-deck-test-location-git-without-project ()
   ;; With Git not a project backend, a checkout is no project, but its
   ;; branch is still shown.

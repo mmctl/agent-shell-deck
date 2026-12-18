@@ -325,7 +325,16 @@ repository instead."
       (agent-shell-deck-location--create)
     (let* ((location (or (agent-shell-deck--git-location directory)
                          (agent-shell-deck-location--create)))
-           (project (project-current nil directory))
+           (project (condition-case err
+                        (project-current nil directory)
+                      ;; Runs inside every update; the result is cached,
+                      ;; so this is reported once per directory.
+                      (error
+                       (display-warning
+                        'agent-shell-deck
+                        (format "Cannot find the project of %s, grouping it with no project: %s"
+                                directory (error-message-string err)))
+                       nil)))
            (root (when project
                    (file-name-as-directory (expand-file-name (project-root project))))))
       (unless (and root (equal root (agent-shell-deck-location-worktree location)))

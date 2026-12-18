@@ -208,6 +208,20 @@ The refusal must come before the confirmation, which is never asked."
     (should (buffer-live-p shell))
     (should (file-exists-p (expand-file-name "late.txt" path)))))
 
+(ert-deftest agent-shell-deck-worktree-test-new-ignores-missing-locked-worktree ()
+  ;; A locked worktree on unmounted media is listed but has no directory.
+  (agent-shell-deck-test--with-repo repo
+    (let* ((parked (agent-shell-deck-worktree-create
+                    repo "parked" (agent-shell-deck-worktree-sibling-location repo "parked") "main"))
+           (away (concat (directory-file-name parked) "-unmounted")))
+      (agent-shell-deck-worktree--git-ok repo "worktree" "lock" parked)
+      (rename-file (directory-file-name parked) away)
+      (cl-letf (((symbol-function 'agent-shell-deck-compat-start) #'ignore)
+                ((symbol-function 'agent-shell-deck--ensure-mode) #'ignore))
+        (agent-shell-deck-worktree-new
+         repo "topic" "main" (agent-shell-deck-worktree-sibling-location repo "topic") 'config))
+      (should (agent-shell-deck-test--branch-exists-p repo "topic")))))
+
 (ert-deftest agent-shell-deck-worktree-test-git-ignores-inherited-repository-variables ()
   ;; Emacs started by Git for another repository (as GIT_EDITOR, say)
   ;; inherits variables that would redirect Git there.

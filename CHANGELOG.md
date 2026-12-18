@@ -106,6 +106,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Git commands for worktrees no longer act on another repository when
   Emacs inherited `GIT_INDEX_FILE` or other repository variables, as it
   does when started by Git.
+- Creating a worktree no longer fails when a locked worktree on the
+  starting commit is missing (on unmounted media).
 - A worktree created from a session on a detached HEAD starts from that
   commit, instead of from the main worktree's HEAD.
 - The uncommitted changes reported when creating a worktree are those

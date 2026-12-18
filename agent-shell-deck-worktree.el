@@ -248,7 +248,8 @@ gives nil."
                 (concat revision "^{commit}"))))
     (when (eq code 0)
       (seq-keep (pcase-lambda (`(,tree . ,head))
-                  (when (equal head commit)
+                  ;; A locked worktree may be missing (on unmounted media).
+                  (when (and (equal head commit) (file-directory-p tree))
                     (let ((count (agent-shell-deck-worktree--uncommitted tree)))
                       (when (> count 0)
                         (format "%d uncommitted change%s in %s" count

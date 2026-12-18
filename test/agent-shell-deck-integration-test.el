@@ -192,6 +192,8 @@ Submitting displays the shell; a shell being looked at is not marked."
     (let ((dashboard (agent-shell-deck-dashboard-buffer "*deck-test-dashboard*")))
       (unwind-protect
           (progn
+            ;; Shown in a window of its own: hidden dashboards wait.
+            (display-buffer dashboard '(display-buffer-pop-up-window))
             (agent-shell-deck-test--submit shell "hello")
             (agent-shell-deck-test--wait
              (lambda ()

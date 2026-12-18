@@ -1325,6 +1325,24 @@ Read from the header string `tabulated-list' builds, as
   (mapconcat (lambda (part) (if (stringp part) (substring-no-properties part) ""))
              (ensure-list header-line-format) ""))
 
+(ert-deftest agent-shell-deck-test-hidden-dashboard-keeps-window-point ()
+  ;; Redrawing erases the buffer, which would send the point a window
+  ;; keeps for a dashboard it no longer shows (in another tab, or in
+  ;; `window-prev-buffers') to the top.
+  (agent-shell-deck-test--with-fleet-dashboard
+    (agent-shell-deck-test--goto "billing-service (")
+    (let ((line (line-number-at-pos))
+          (switch-to-buffer-preserve-window-point t))
+      (switch-to-buffer "*scratch*")
+      (agent-shell-deck-test--shell "late")
+      (agent-shell-deck-dashboard--update (agent-shell-deck-sessions))
+      (switch-to-buffer dashboard)
+      (should (= (line-number-at-pos) line))
+      ;; Shown again, it catches up (the hook runs at redisplay).
+      (agent-shell-deck-dashboard--refit (selected-window))
+      (should (string-match-p "late" (buffer-string)))
+      (should (looking-at-p ".*billing-service (")))))
+
 (ert-deftest agent-shell-deck-test-layout-fits-window ()
   (agent-shell-deck-test--with-fake
     (agent-shell-deck-test--with-dir dir

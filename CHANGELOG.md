@@ -88,6 +88,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Restarting a session (`R`) keeps its directory; agent-shell's restart
   started it again in the project root, or wherever
   `agent-shell-cwd-function` said.
+- The dashboard and the sidebar keep their position while shown in
+  another tab, or after switching away and back, instead of returning
+  to the top after any agent event.
 - Removing a worktree no longer deletes agent-shell transcripts that Git
   ignores (agent-shell adds `.agent-shell/` to `.git/info/exclude`), or
   untracked files hidden by `status.showUntrackedFiles`.  A locked

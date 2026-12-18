@@ -349,13 +349,17 @@ window."
       (apply #'min (mapcar #'window-max-chars-per-line windows))
     (or agent-shell-deck-dashboard--width (window-max-chars-per-line))))
 
+(defvar-local agent-shell-deck-dashboard--stale nil
+  "Non-nil if an update came while no window showed this dashboard.")
+
 (defun agent-shell-deck-dashboard--refit (window)
-  "Redraw the dashboard in WINDOW if the width it has to fit changed.
+  "Redraw the dashboard in WINDOW if stale or the width it has to fit changed.
 Runs from window change hooks.  Width changes no hook reports, such as
 from line numbers or text scaling, are picked up at the next redraw."
   (with-current-buffer (window-buffer window)
-    (unless (eql (agent-shell-deck-dashboard--window-width)
-                 agent-shell-deck-dashboard--width)
+    (when (or agent-shell-deck-dashboard--stale
+              (not (eql (agent-shell-deck-dashboard--window-width)
+                        agent-shell-deck-dashboard--width)))
       (agent-shell-deck-dashboard--print))))
 
 ;;;; Groups
@@ -483,7 +487,8 @@ keeps its session (or line, on a heading) at the same screen line."
                    (or sessions (agent-shell-deck-sessions))))
         (width (agent-shell-deck-dashboard--window-width)))
     (agent-shell-deck-dashboard--prune sessions)
-    (setq agent-shell-deck-dashboard--width width
+    (setq agent-shell-deck-dashboard--stale nil
+          agent-shell-deck-dashboard--width width
           agent-shell-deck-dashboard--sessions sessions)
     (agent-shell-deck-dashboard--set-layout
      (agent-shell-deck-dashboard--layout sessions width))
@@ -532,12 +537,17 @@ number."
   (agent-shell-deck-dashboard--print))
 
 (defun agent-shell-deck-dashboard--update (sessions)
-  "Redraw every dashboard buffer from SESSIONS."
+  "Redraw every dashboard buffer shown in a window from SESSIONS.
+The others are marked stale and redrawn once shown: redrawing erases
+the buffer, which would move the point that windows keep for it while
+showing something else (in other tabs, or to return to) to the top."
   (dolist (buffer (buffer-list))
     (when (provided-mode-derived-p (buffer-local-value 'major-mode buffer)
                                    'agent-shell-deck-dashboard-mode)
       (with-current-buffer buffer
-        (agent-shell-deck-dashboard--print sessions)))))
+        (if (get-buffer-window buffer t)
+            (agent-shell-deck-dashboard--print sessions)
+          (setq agent-shell-deck-dashboard--stale t))))))
 
 (defun agent-shell-deck-dashboard--maybe-unhook ()
   "Remove the update hook when the last dashboard buffer goes away."

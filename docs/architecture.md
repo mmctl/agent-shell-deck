@@ -324,6 +324,11 @@ zero-delay timer after relevant events, passing fresh session snapshots.
   the last column alone and which column is last depends on the width.
 - A sort key on a column the current layout leaves out is ignored for
   that print, not cleared.
+- Only dashboards shown in a window are printed on an update; the
+  others are marked stale and printed when a window shows them again
+  (`window-buffer-change-functions`, which a tab switch runs).
+  Printing erases the buffer, which would move the point that windows
+  in other tabs, and `window-prev-buffers`, keep for it to the top.
 - `tabulated-list-print` erases the buffer, so marks and folds are kept
   in buffer-local lists (pruned of dead sessions and projects) and drawn
   at each print: marks through `tabulated-list-printer`, folds by

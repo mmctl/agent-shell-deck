@@ -180,12 +180,32 @@ Submitting displays the shell; a shell being looked at is not marked."
     (should (eq (agent-shell-deck-test--state shell) 'exited))
     (should-not (agent-shell-deck-session-attention-p (agent-shell-deck-session shell)))))
 
-(ert-deftest agent-shell-deck-integration-kill-removes-session ()
+(ert-deftest agent-shell-deck-integration-kill-updates-dashboard ()
   (agent-shell-deck-test--with-shell shell
-    (let ((kill-buffer-query-functions nil))
-      (kill-buffer shell))
-    (should-not (seq-some (lambda (s) (eq (agent-shell-deck-session-buffer s) shell))
-                          (agent-shell-deck-sessions)))))
+    (let ((dashboard (agent-shell-deck-dashboard-buffer "*deck-test-dashboard*")))
+      (unwind-protect
+          (progn
+            (display-buffer dashboard '(display-buffer-pop-up-window))
+            (agent-shell-deck-dashboard--print)
+            (let ((kill-buffer-query-functions nil))
+              (kill-buffer shell))
+            (agent-shell-deck-test--wait
+             (lambda ()
+               (with-current-buffer dashboard
+                 (save-excursion
+                   (goto-char (point-min))
+                   (search-forward "No agent-shell sessions" nil t))))))
+        (kill-buffer dashboard)))))
+
+(ert-deftest agent-shell-deck-integration-mode-off-stops-tracking ()
+  (agent-shell-deck-test--with-shell shell
+    (let ((done nil))
+      (agent-shell-deck-mode -1)
+      (agent-shell-subscribe-to :shell-buffer shell :event 'turn-complete
+                                :on-event (lambda (_) (setq done t)))
+      (agent-shell-deck-test--submit shell "hello")
+      (agent-shell-deck-test--wait (lambda () done))
+      (should-not (buffer-local-value 'agent-shell-deck--mark shell)))))
 
 (ert-deftest agent-shell-deck-integration-dashboard-updates ()
   (agent-shell-deck-test--with-shell shell
@@ -525,8 +545,11 @@ Submitting displays the shell; a shell being looked at is not marked."
               (should (eq (window-buffer) dashboard))
               (setq first (get-buffer (car names)))
               (setq second (get-buffer (cadr names)))))
-        (dolist (shell (list second))
-          (when (buffer-live-p shell)
+        ;; Every shell in the test's directory, restarted or not, so a
+        ;; failure here leaves none to the next test.
+        (dolist (shell (agent-shell-deck-compat-buffers))
+          (when (equal (buffer-local-value 'default-directory shell)
+                       (file-name-as-directory directory))
             (let ((kill-buffer-query-functions nil))
               (kill-buffer shell))))
         (kill-buffer dashboard)))))

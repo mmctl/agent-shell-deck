@@ -1236,7 +1236,8 @@ Only the files location detection reads are written."
 
 (ert-deftest agent-shell-deck-test-mode-line-count ()
   (agent-shell-deck-test--with-fake
-    (let ((a (agent-shell-deck-test--shell "a")))
+    (let ((a (agent-shell-deck-test--shell "a"))
+          (agent-shell-deck-mode t))
       (agent-shell-deck-test--shell "b")
       (agent-shell-deck--update-mode-line (agent-shell-deck-sessions))
       (should-not agent-shell-deck--mode-line-string)
@@ -1328,6 +1329,24 @@ in (elisp) Mode Line Data, and yields \"*invalid*\" where Emacs does."
           (agent-shell-deck-mode -1))
         (should (equal (agent-shell-deck-test--mode-line-text global-mode-string)
                        before))))))
+
+(ert-deftest agent-shell-deck-test-mode-line-option-applies-at-once ()
+  ;; Customizing the option while the mode is on shows or hides the
+  ;; indicator; with the mode off, no count is computed for it.
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (agent-shell-deck-test--event shell 'error :message "x")
+      (agent-shell-deck-mode 1)
+      (unwind-protect
+          (progn
+            (customize-set-variable 'agent-shell-deck-mode-line nil)
+            (should-not (memq 'agent-shell-deck-mode-line-format global-mode-string))
+            (customize-set-variable 'agent-shell-deck-mode-line t)
+            (should (memq 'agent-shell-deck-mode-line-format global-mode-string)))
+        (customize-set-variable 'agent-shell-deck-mode-line t)
+        (agent-shell-deck-mode -1))
+      (agent-shell-deck--run-update)
+      (should-not agent-shell-deck--mode-line-string))))
 
 (ert-deftest agent-shell-deck-test-mode-reenable-resubscribes ()
   (agent-shell-deck-test--with-fake

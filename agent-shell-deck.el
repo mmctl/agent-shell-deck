@@ -132,8 +132,14 @@ unfocused."
 (defcustom agent-shell-deck-mode-line t
   "Whether `agent-shell-deck-mode' shows an attention count.
 The indicator is added to `global-mode-string', which most mode lines
-display, and is empty while no session needs attention."
-  :type 'boolean)
+display, and is empty while no session needs attention.  Setting this
+with `customize' or `setopt' applies at once."
+  :type 'boolean
+  :initialize #'custom-initialize-default
+  :set (lambda (symbol value)
+         (set-default-toplevel-value symbol value)
+         (when (bound-and-true-p agent-shell-deck-mode)
+           (agent-shell-deck--place-mode-line))))
 
 ;;;; Faces
 
@@ -846,9 +852,35 @@ custom mode line directly.")
   "<mode-line> <mouse-1>" #'agent-shell-deck-next
   "<mode-line> <mouse-3>" #'agent-shell-deck)
 
+(defun agent-shell-deck--remove-mode-line ()
+  "Remove the indicator from `global-mode-string'."
+  (when (consp global-mode-string)
+    (setq global-mode-string
+          (delq 'agent-shell-deck-mode-line-format global-mode-string)))
+  (force-mode-line-update t))
+
+(defun agent-shell-deck--place-mode-line ()
+  "Add the indicator to `global-mode-string', or remove it, per the option."
+  (if (not agent-shell-deck-mode-line)
+      (agent-shell-deck--remove-mode-line)
+    (unless (memq 'agent-shell-deck-mode-line-format (ensure-list global-mode-string))
+      ;; A list is a sequence of constructs only if it starts with a
+      ;; string or a list; otherwise it is one construct (a conditional,
+      ;; `:eval', ...), so wrap it.
+      (setq global-mode-string
+            (append (if (and (consp global-mode-string)
+                             (or (stringp (car global-mode-string))
+                                 (consp (car global-mode-string))))
+                        global-mode-string
+                      (delq nil (list "" global-mode-string)))
+                    '(agent-shell-deck-mode-line-format)))
+      (force-mode-line-update t))))
+
 (defun agent-shell-deck--update-mode-line (sessions)
-  "Update the mode-line indicator from SESSIONS."
-  (let ((waiting (seq-filter #'agent-shell-deck-session-attention-p sessions)))
+  "Update the mode-line indicator from SESSIONS.
+Without `agent-shell-deck-mode', nothing is tracked, so nothing is shown."
+  (let ((waiting (and agent-shell-deck-mode
+                      (seq-filter #'agent-shell-deck-session-attention-p sessions))))
     (setq agent-shell-deck--mode-line-string
           (when waiting
             (propertize
@@ -921,19 +953,7 @@ current.  The dashboard enables this mode when opened."
                   #'agent-shell-deck--acknowledge-selected)
         (add-function :after after-focus-change-function
                       #'agent-shell-deck--acknowledge-selected)
-        (when (and agent-shell-deck-mode-line
-                   (not (memq 'agent-shell-deck-mode-line-format
-                              (ensure-list global-mode-string))))
-          ;; A list is a sequence of constructs only if it starts with a
-          ;; string or a list; otherwise it is one construct (a
-          ;; conditional, `:eval', ...), so wrap it.
-          (setq global-mode-string
-                (append (if (and (consp global-mode-string)
-                                 (or (stringp (car global-mode-string))
-                                     (consp (car global-mode-string))))
-                            global-mode-string
-                          (delq nil (list "" global-mode-string)))
-                        '(agent-shell-deck-mode-line-format)))))
+        (agent-shell-deck--place-mode-line))
     (agent-shell-deck-compat-remove-shell-hook #'agent-shell-deck--track)
     (mapc #'agent-shell-deck--untrack (agent-shell-deck-compat-buffers))
     (remove-hook 'window-buffer-change-functions
@@ -942,9 +962,7 @@ current.  The dashboard enables this mode when opened."
                  #'agent-shell-deck--acknowledge-selected)
     (remove-function after-focus-change-function
                      #'agent-shell-deck--acknowledge-selected)
-    (when (consp global-mode-string)
-      (setq global-mode-string
-            (delq 'agent-shell-deck-mode-line-format global-mode-string)))
+    (agent-shell-deck--remove-mode-line)
     (when agent-shell-deck--update-timer
       (cancel-timer agent-shell-deck--update-timer)
       (setq agent-shell-deck--update-timer nil))

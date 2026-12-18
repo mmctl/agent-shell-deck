@@ -93,6 +93,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - An error in a `project-find-functions` backend is reported once per
   directory, which is grouped with no project, instead of stopping
   every update.
+- Changing `agent-shell-deck-mode-line` with `customize` or `setopt`
+  shows or hides the indicator at once, and no count is computed for a
+  custom mode line while `agent-shell-deck-mode` is off.
 - After `tab-bar-undo-close-tab` brings back a workspace tab, the
   workspace command restores its sidebar instead of leaving the tab.
   `agent-shell-deck-workspace-toggle-sidebar` refuses outside a

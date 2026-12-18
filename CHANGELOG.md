@@ -82,6 +82,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Installing with `package-vc-install` no longer byte-compiles the
+  tests, which failed to load.
 - Restarting a session (`R`) keeps its directory; agent-shell's restart
   started it again in the project root, or wherever
   `agent-shell-cwd-function` said.

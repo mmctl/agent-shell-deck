@@ -237,6 +237,27 @@ Submitting displays the shell; a shell being looked at is not marked."
           (should (assq viewport (window-prev-buffers)))
           (should-not (assq shell (window-prev-buffers))))))))
 
+(ert-deftest agent-shell-deck-integration-restart-keeps-directory ()
+  ;; agent-shell's restart kills the shell first, so the new one's
+  ;; directory comes from `agent-shell-cwd': the project root, here a
+  ;; project enclosing the session's directory.
+  (agent-shell-deck-test--with-shell shell
+    (let* ((name (buffer-name shell))
+           (expected (file-name-as-directory directory))
+           (parent (file-name-directory (directory-file-name expected)))
+           (project-find-functions
+            (list (lambda (d) (when (file-in-directory-p d parent) (cons 'transient parent))))))
+      (agent-shell-deck-compat-restart shell)
+      (let ((new (get-buffer name)))
+        (unwind-protect
+            (progn
+              (should (buffer-live-p new))
+              (should-not (eq new shell))
+              (should (equal (buffer-local-value 'default-directory new) expected)))
+          (when (buffer-live-p new)
+            (let ((kill-buffer-query-functions nil))
+              (kill-buffer new))))))))
+
 (ert-deftest agent-shell-deck-integration-viewport-resolves-to-shell ()
   (agent-shell-deck-test--with-shell shell
     (let ((viewport (get-buffer-create (concat (buffer-name shell) " [viewport]")))

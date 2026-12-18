@@ -259,7 +259,12 @@ With NO-CONFIRM, do not ask: the caller has."
 The old buffer is killed and a new one started with the same agent and
 directory; agent-shell asks first if the agent is busy."
   (with-current-buffer buffer
-    (agent-shell-restart :session-id session-id)))
+    ;; `agent-shell-restart' kills the shell before starting the new one,
+    ;; which then takes `agent-shell-cwd-function' or the project root
+    ;; instead of the shell's directory.
+    (let* ((directory default-directory)
+           (agent-shell-cwd-function (lambda () directory)))
+      (agent-shell-restart :session-id session-id))))
 
 (defun agent-shell-deck-compat-rename (buffer name)
   "Rename shell BUFFER to NAME, uniquified if taken.

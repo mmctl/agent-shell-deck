@@ -627,14 +627,7 @@ display order."
 
 (defun agent-shell-deck-dashboard--goto-group (root)
   "Move to the heading of the group of ROOT, if shown."
-  (when-let* ((pos (save-excursion
-                     (goto-char (point-min))
-                     (let (found)
-                       (while (and (not found) (not (eobp)))
-                         (if (equal (agent-shell-deck-dashboard--heading-group) (list root))
-                             (setq found (point))
-                           (forward-line 1)))
-                       found))))
+  (when-let* ((pos (agent-shell-deck-dashboard--find (list 'group root))))
     (goto-char pos)))
 
 (defun agent-shell-deck-dashboard--set-marks (mark)

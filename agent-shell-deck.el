@@ -1308,6 +1308,9 @@ and read PROMPT in the minibuffer."
                    (cdr buffers) (nreverse outcomes) (nreverse skipped)))))
 
 ;;;###autoload
+(defvar agent-shell-deck--next-order nil
+  "The sessions needing attention when `agent-shell-deck-next' last ran.")
+
 (defun agent-shell-deck-next ()
   "Visit the next session that needs attention.
 Sessions are visited in order of urgency, then waiting time; repeating
@@ -1319,7 +1322,14 @@ the command cycles through them."
                                (agent-shell-deck-sessions))))
          (buffers (mapcar #'agent-shell-deck-session-buffer waiting))
          (current (agent-shell-deck-compat-shell-for-buffer (window-buffer)))
-         (next (or (cadr (memq current buffers)) (car buffers))))
+         (next (or (if (memq current buffers)
+                       (cadr (memq current buffers))
+                     ;; Visiting acknowledged CURRENT, so it left the
+                     ;; list: go on from where it was.
+                     (seq-find (lambda (buffer) (memq buffer buffers))
+                               (cdr (memq current agent-shell-deck--next-order))))
+                   (car buffers))))
+    (setq agent-shell-deck--next-order buffers)
     (if next
         (agent-shell-deck--show next)
       (message "No agent session needs attention"))))

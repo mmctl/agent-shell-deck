@@ -1112,6 +1112,28 @@ Only the files location detection reads are written."
       ;; failed (a) outranks unread (b); the third call wraps around.
       (should (equal (reverse shown) (list a b a))))))
 
+(ert-deftest agent-shell-deck-test-next-goes-on-after-acknowledging ()
+  ;; Visiting acknowledges unread sessions, which leave the list; `j'
+  ;; goes on from where they were instead of starting over.
+  (agent-shell-deck-test--with-fake
+    (let ((p (agent-shell-deck-test--shell "p" :status 'blocked))
+          (u1 (agent-shell-deck-test--shell "u1"))
+          (u2 (agent-shell-deck-test--shell "u2"))
+          (shown nil))
+      (agent-shell-deck-test--event p 'permission-request :request-id 1)
+      (agent-shell-deck-test--event u1 'turn-complete :stop-reason "end_turn")
+      (agent-shell-deck-test--event u2 'turn-complete :stop-reason "end_turn")
+      (cl-letf (((symbol-function 'agent-shell-deck--show)
+                 (lambda (buffer)
+                   (push buffer shown)
+                   (switch-to-buffer buffer)
+                   (agent-shell-deck--acknowledge-selected)))
+                ((symbol-function 'frame-focus-state) (lambda (&rest _) t)))
+        (save-window-excursion
+          (switch-to-buffer "*scratch*")
+          (dotimes (_ 4) (agent-shell-deck-next))))
+      (should (equal (reverse shown) (list p u1 u2 p))))))
+
 (ert-deftest agent-shell-deck-test-next-with-nothing-waiting ()
   (agent-shell-deck-test--with-fake
     (agent-shell-deck-test--shell "idle")

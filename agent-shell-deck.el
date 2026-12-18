@@ -1289,8 +1289,8 @@ An agent in a turn gets PROMPT as `agent-shell-busy-submit-default-function'
 decides, by default queued until the turn ends.  Sessions are skipped
 if their agent exited or has no session (starting, or failed to start),
 or if they are idle with input typed but not sent at their prompt,
-which agent-shell would send along.  Sending to several sessions is confirmed first.  A summary
-names the sessions skipped and why.
+which agent-shell would send along.  Sending to several sessions is
+confirmed first.  A summary names the sessions skipped and why.
 
 Interactively, act on the sessions `agent-shell-deck--targets' chooses
 and read PROMPT in the minibuffer."

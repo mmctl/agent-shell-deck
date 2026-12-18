@@ -226,6 +226,18 @@ The refusal must come before the confirmation, which is never asked."
          repo "topic" "main" (agent-shell-deck-worktree-sibling-location repo "topic") 'config))
       (should (agent-shell-deck-test--branch-exists-p repo "topic")))))
 
+(ert-deftest agent-shell-deck-worktree-test-errors-say-why ()
+  (agent-shell-deck-test--with-repo repo
+    (let ((err (should-error (agent-shell-deck-worktree-create
+                              repo "topic" (agent-shell-deck-worktree-sibling-location repo "topic")
+                              "mian")
+                             :type 'user-error)))
+      (should (string-match-p "Not a commit: mian" (cadr err))))
+    ;; Git refusing a repository it does not trust is not "no repository".
+    (let* ((process-environment (cons "GIT_TEST_ASSUME_DIFFERENT_OWNER=1" process-environment))
+           (err (should-error (agent-shell-deck-worktree--main-root repo) :type 'user-error)))
+      (should (string-match-p "dubious ownership" (cadr err))))))
+
 (ert-deftest agent-shell-deck-worktree-test-git-ignores-inherited-repository-variables ()
   ;; Emacs started by Git for another repository (as GIT_EDITOR, say)
   ;; inherits variables that would redirect Git there.

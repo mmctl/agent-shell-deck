@@ -134,11 +134,14 @@ repositories, submodules, separate Git directories)."
     (user-error "Worktrees on remote directories are not supported: %s" directory))
   (unless (file-directory-p directory)
     (user-error "Not a directory: %s" directory))
-  (pcase-let ((`(,code ,common ,_)
+  (pcase-let ((`(,code ,common ,errors)
                (agent-shell-deck-worktree--git
                 directory "rev-parse" "--path-format=absolute" "--git-common-dir")))
     (unless (eq code 0)
-      (user-error "Not in a Git repository: %s" (abbreviate-file-name directory)))
+      ;; Git also refuses repositories it does not trust; say so.
+      (user-error "Not a usable Git repository: %s: %s"
+                  (abbreviate-file-name directory)
+                  (car (split-string errors "\n"))))
     (let ((common (directory-file-name common)))
       (unless (equal (file-name-nondirectory common) ".git")
         (user-error "Unsupported repository layout (Git directory %s is not a .git \
@@ -268,15 +271,19 @@ QUALIFIER follows \"cannot be removed\" in the message."
 (defun agent-shell-deck-worktree-create (root branch path &optional base)
   "Create a worktree of the repository at ROOT at PATH for BRANCH.
 With BASE non-nil, create BRANCH from BASE.  Return PATH as a directory
-name.  Signal a user error, changing nothing, if PATH exists, BRANCH or
-BASE is invalid, or Git refuses."
+name.  Signal a user error, changing nothing, if PATH exists or BRANCH or
+BASE is invalid.  If Git then fails to add the worktree, its error is
+shown; a new BRANCH may be left behind, as `git worktree add -b' leaves
+it."
   (let ((path (file-name-as-directory (expand-file-name path))))
     (when (file-exists-p path)
       (user-error "Worktree directory already exists: %s" path))
     (agent-shell-deck-worktree--git-ok root "check-ref-format" "--branch" branch)
-    (when base
-      (agent-shell-deck-worktree--git-ok
-       root "rev-parse" "--verify" "--quiet" "--end-of-options" (concat base "^{commit}")))
+    (when (and base
+               (not (eq 0 (car (agent-shell-deck-worktree--git
+                                root "rev-parse" "--verify" "--quiet" "--end-of-options"
+                                (concat base "^{commit}"))))))
+      (user-error "Not a commit: %s" base))
     (apply #'agent-shell-deck-worktree--git-ok
            root (agent-shell-deck-worktree-add-args path branch base))
     (agent-shell-deck-clear-cache)

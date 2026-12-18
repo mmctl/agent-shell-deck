@@ -34,6 +34,10 @@
              (agent-shell-deck-clear-cache)
              ,@body)
          (agent-shell-deck-clear-cache)
+         ;; Removing a worktree schedules an update of the views.
+         (when agent-shell-deck--update-timer
+           (cancel-timer agent-shell-deck--update-timer)
+           (setq agent-shell-deck--update-timer nil))
          (delete-directory base t)))))
 
 (defun agent-shell-deck-test--branch-exists-p (root branch)

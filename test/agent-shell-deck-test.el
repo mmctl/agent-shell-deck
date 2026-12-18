@@ -13,6 +13,12 @@
 (require 'agent-shell-deck)
 (require 'agent-shell-deck-dashboard)
 
+;; Fake sessions live in temporary directories, which tests expect to be
+;; outside any project.
+(when-let* ((project (project-current nil temporary-file-directory)))
+  (error "Tests need temporary directories outside any project, but %s is in %s; \
+set TMPDIR elsewhere" temporary-file-directory (project-root project)))
+
 ;;;; Fake agent-shell boundary
 
 (defvar agent-shell-deck-test--fake nil
@@ -32,7 +38,10 @@
   (declare (indent 0))
   `(let ((agent-shell-deck-test--fake nil)
          (agent-shell-deck-notifiers nil)
-         (agent-shell-deck-update-functions nil))
+         (agent-shell-deck-update-functions nil)
+         (mode-was agent-shell-deck-mode)
+         (global-mode-string global-mode-string)
+         (agent-shell-deck--mode-line-string nil))
      (cl-letf (((symbol-function 'agent-shell-deck-compat-buffers)
                 (lambda () (seq-filter #'buffer-live-p
                                        (mapcar #'car agent-shell-deck-test--fake))))
@@ -68,6 +77,10 @@
                ((symbol-function 'agent-shell-deck-compat-unsubscribe) #'ignore)
                ((symbol-function 'agent-shell-deck--schedule-update) #'ignore))
        (unwind-protect (progn ,@body)
+         ;; Commands enable the mode, which hooks into the real
+         ;; agent-shell and window changes; leave it as it was.
+         (when (and agent-shell-deck-mode (not mode-was))
+           (agent-shell-deck-mode -1))
          (dolist (entry agent-shell-deck-test--fake)
            (dolist (buffer (list (car entry) (plist-get (cdr entry) :viewport)))
              (when (buffer-live-p buffer)

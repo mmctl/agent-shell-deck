@@ -17,7 +17,8 @@
   (declare (indent 0))
   `(agent-shell-deck-test--with-fake
      (let ((tab-bar-mode-was tab-bar-mode)
-           (tab-count (length (funcall tab-bar-tabs-function))))
+           (tab-count (length (funcall tab-bar-tabs-function)))
+           (frame-size (cons (frame-width) (frame-height))))
        (unwind-protect
            (cl-letf (((symbol-function 'agent-shell-deck--ensure-mode) #'ignore))
              (set-frame-size (selected-frame) 160 50)
@@ -30,6 +31,7 @@
          (while (> (length (funcall tab-bar-tabs-function)) tab-count)
            (tab-bar-close-tab))
          (unless tab-bar-mode-was (tab-bar-mode -1))
+         (set-frame-size (selected-frame) (car frame-size) (cdr frame-size))
          (dolist (buffer (buffer-list))
            (when (provided-mode-derived-p (buffer-local-value 'major-mode buffer)
                                           'agent-shell-deck-dashboard-mode)

@@ -92,10 +92,11 @@ so nothing can be typed between the check and the submission:
 
 ### Deliberately not used
 
-- `agent-shell--start`, `agent-shell--display-buffer`,
-  `agent-shell--permission-pending-p`, `agent-shell--append-transcript`
-  (used by other extensions).  `agent-shell-status` plus our own
-  event-derived bookkeeping covers the same needs.
+- `agent-shell--display-buffer`, `agent-shell--permission-pending-p`,
+  `agent-shell--append-transcript` (used by other extensions).
+  `agent-shell-status` plus our own event-derived bookkeeping covers
+  the same needs.  (`agent-shell--start` is used, only to start a shell
+  showing its viewport; see above.)
 - `agent-shell-last-activity-time`: counts every notification, so it
   cannot say how long a session has waited.  The time a session entered
   its state is tracked from state-changing events instead.
@@ -269,7 +270,9 @@ zero-delay timer after relevant events, passing fresh session snapshots.
     `some-window` function) and `display-buffer-in-direction`; it skips
     windows dedicated to other buffers and honors `inhibit-same-window`
     (dropped after a tab switch, where it would refer to the old tab),
-    and declines if the user has left the workspace meanwhile.
+    and declines if no workspace is current any more.  A display
+    deferred while the user moved to another workspace lands in that
+    one.
   - Outside workspaces, no action is returned and
     `agent-shell-display-action` applies.
 - `agent-shell-deck-workspace-project` takes its project, in order:

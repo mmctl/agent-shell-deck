@@ -6,8 +6,8 @@ notes in [architecture.md](architecture.md).
 ## Setup
 
 Without a package manager, put the `.el` files on your `load-path` and
-require `agent-shell-deck-dashboard`, plus `agent-shell-deck-workspace`
-and `agent-shell-deck-worktree` if you want them.
+require all five, or generate their autoloads with `loaddefs-generate`:
+the dashboard's and the command map's keys reach into every file.
 
 MELPA versions agent-shell by date, which `Package-Requires` cannot
 check, so agent-shell-deck warns at load time if agent-shell is older
@@ -15,7 +15,10 @@ than 0.96.1.
 
 `agent-shell-deck-mode` tracks sessions from the moment it is enabled.
 The dashboard and the workspace enable it too, but turns that finished
-before then are not marked.
+before then are not marked.  Its mode-line indicator, `Deck:N`, counts
+the sessions needing you; `mouse-1` on it visits the next one, `mouse-3`
+opens the dashboard.  `M-x agent-shell-deck-refresh` (`g` in a list)
+recomputes everything, including the cached project of each directory.
 
 ## Commands
 
@@ -54,7 +57,7 @@ point.
 | `M-n` / `M-p` | Next / previous project |
 | `j` | Visit the next session needing you |
 | `w` | Open the project's workspace (see [Project workspaces](#project-workspaces)) |
-| `W` / `D` | New worktree with an agent / remove the worktree at point |
+| `W` / `D` | New worktree with an agent / remove the worktree at point, else one read |
 | `v` | Magit (or `vc-dir`) on the session's checkout |
 | `g` / `S` | Refresh / sort by the column at point |
 
@@ -163,7 +166,8 @@ back.
 
 While it is the current tab, sessions shown through agent-shell-deck
 (lists, `j`, new sessions and worktrees) use the main area; other
-buffers display as usual.  `delete-other-windows`, and Magit's
+buffers display as usual.  Rules for agent-shell buffers in your
+`display-buffer-alist` still come first.  `delete-other-windows`, and Magit's
 full-frame display, leave the sidebar in place.  Without a workspace,
 nothing about display changes.
 
@@ -190,8 +194,9 @@ without sessions, it asks for an agent and starts one there (`C-g`
 leaves no tab).
 
 A project's sessions then open in its tab from any tab (`RET`, `o`,
-visiting, `j`), regardless of `display-buffer-alist`.  `C-o` and `SPC`
-show them in the current tab.  Starting and restarting never switch
+visiting, `j`), regardless of `display-buffer-alist`; `RET`, visiting
+and `j` select a session already shown in the current tab instead.
+`C-o` and `SPC` show them in the current tab.  Starting and restarting never switch
 tabs.  The "Agents" tab marks such projects `[tab]`.
 
 ### Viewports
@@ -213,16 +218,17 @@ menu:
 ```
 
 If `project-switch-commands` is `project-prefix-or-any-command`, the
-first line suffices.  `C-x p k` also kills the project's agent shells
-and sidebar.
+first line suffices.  `C-x p k` also kills the project's sidebar and the
+agent shells inside its root (not those in sibling worktrees).
 
 ## Git worktrees
 
 `agent-shell-deck-worktree-new` reads a branch (new, local or
 remote-tracking), a base for a new branch (default: the one checked
 out where you are) and a directory (default:
-`<repo>-worktrees/<branch>`), creates the worktree and starts an agent
-in it.  Uncommitted changes are not carried over; the command reports
+`<repo>-worktrees/<branch>`, with characters other than letters,
+digits, `.`, `_` and `-` in the branch made `-`), creates the worktree
+and starts an agent in it.  Uncommitted changes are not carried over; the command reports
 those left in worktrees on the starting commit.
 
 `agent-shell-deck-worktree-remove` refuses, before touching anything, a
@@ -268,7 +274,8 @@ set `agent-shell-deck-mode-line` to nil and use
   change, columns go blank, sessions show through their shells, and `s`
   skips idle sessions, saying why.
 - Remote (TRAMP) directories show no Git state.  Worktree commands do
-  not support remote directories, bare repositories, submodules or
+  not support remote directories, bare repositories (except one named
+  `.git` with linked worktrees beside it), submodules or
   `--separate-git-dir`.
 - A workspace tab moved to another frame loses its sidebar; run the
   workspace command again.

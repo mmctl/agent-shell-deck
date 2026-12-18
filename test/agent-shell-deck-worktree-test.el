@@ -208,6 +208,17 @@ The refusal must come before the confirmation, which is never asked."
     (should (buffer-live-p shell))
     (should (file-exists-p (expand-file-name "late.txt" path)))))
 
+(ert-deftest agent-shell-deck-worktree-test-git-ignores-inherited-repository-variables ()
+  ;; Emacs started by Git for another repository (as GIT_EDITOR, say)
+  ;; inherits variables that would redirect Git there.
+  (agent-shell-deck-test--with-repo repo
+    (let* ((other (expand-file-name "other-index" (file-name-directory (directory-file-name repo))))
+           (process-environment (cons (concat "GIT_INDEX_FILE=" other) process-environment))
+           (path (agent-shell-deck-worktree-create
+                  repo "topic" (agent-shell-deck-worktree-sibling-location repo "topic") "main")))
+      (should-not (file-exists-p other))
+      (should (equal (agent-shell-deck-worktree--git-ok path "status" "--porcelain") "")))))
+
 (ert-deftest agent-shell-deck-worktree-test-remove-kills-sessions-after-confirming ()
   (agent-shell-deck-test--with-repo repo
     (agent-shell-deck-test--with-fake

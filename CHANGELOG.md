@@ -103,6 +103,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   instead of re-tiling the main area.
 - Removing a worktree reached through a symbolic link no longer fails
   with "Not a worktree".
+- Git commands for worktrees no longer act on another repository when
+  Emacs inherited `GIT_INDEX_FILE` or other repository variables, as it
+  does when started by Git.
 - A worktree created from a session on a detached HEAD starts from that
   commit, instead of from the main worktree's HEAD.
 - The uncommitted changes reported when creating a worktree are those

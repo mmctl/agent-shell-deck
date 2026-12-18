@@ -75,12 +75,33 @@ worktrees; the directory should be ignored by Git."
 
 ;;;; Git
 
+(defvar agent-shell-deck-worktree--local-env-vars nil
+  "Names of Git's repository-local environment variables, once read.")
+
+(defun agent-shell-deck-worktree--local-env-vars ()
+  "Return the names of Git's repository-local environment variables.
+Inherited, they would point Git at another repository: Emacs started by
+Git (as GIT_EDITOR, say) inherits GIT_INDEX_FILE and others."
+  (or agent-shell-deck-worktree--local-env-vars
+      (with-temp-buffer
+        (let ((process-environment (append '("GIT_DIR" "GIT_WORK_TREE") process-environment))
+              (default-directory temporary-file-directory))
+          (when (eq 0 (condition-case nil
+                          (process-file "git" nil t nil "rev-parse" "--local-env-vars")
+                        (file-missing nil)))
+            (setq agent-shell-deck-worktree--local-env-vars
+                  (split-string (buffer-string))))))
+      ;; Git is missing or failed; the command run next reports why.
+      '("GIT_DIR" "GIT_WORK_TREE" "GIT_INDEX_FILE" "GIT_COMMON_DIR" "GIT_OBJECT_DIRECTORY")))
+
 (defun agent-shell-deck-worktree--git (directory &rest args)
   "Run git with ARGS in DIRECTORY; return (EXIT-CODE OUTPUT ERRORS).
 OUTPUT is standard output and ERRORS standard error, both trimmed, kept
-apart so warnings never end up in parsed output."
+apart so warnings never end up in parsed output.  Repository-local
+variables in the environment are unset."
   (let ((default-directory (file-name-as-directory directory))
-        (process-environment (append '("GIT_DIR" "GIT_WORK_TREE") process-environment))
+        (process-environment (append (agent-shell-deck-worktree--local-env-vars)
+                                     process-environment))
         (coding-system-for-read 'utf-8-unix)
         (errors (make-temp-file "agent-shell-deck-git-")))
     (unwind-protect

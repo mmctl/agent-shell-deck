@@ -359,7 +359,8 @@ zero-delay timer after relevant events, passing fresh session snapshots.
   kept.
 - `agent-shell-deck-worktree-status`: Magit if installed, else `vc-dir`.
 - Git is run with an argument list, stdout and stderr kept apart, and
-  `GIT_DIR`/`GIT_WORK_TREE` cleared.
+  the repository-local variables (`git rev-parse --local-env-vars`,
+  such as `GIT_DIR` and `GIT_INDEX_FILE`) cleared.
 - Not supported (user error): remote (TRAMP) directories, bare
   repositories, submodules and `--separate-git-dir` layouts.  The lists
   group a linked worktree of a bare repository under the bare

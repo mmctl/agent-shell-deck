@@ -720,15 +720,23 @@ set is notified with MARK as the kind."
 (defvar agent-shell-deck-mode)
 
 (defun agent-shell-deck--on-exit (buffer)
-  "Record that the agent process of shell BUFFER has exited."
+  "Record that the agent process of shell BUFFER has exited.
+An unacknowledged failure is kept as the reason: an agent dying in a
+turn first fails its request, with the exit status in the message."
   (when (and agent-shell-deck-mode (buffer-live-p buffer))
-    (with-current-buffer buffer
-      (setq agent-shell-deck--exited t
-            agent-shell-deck--pending nil
-            agent-shell-deck--changed (current-time)
-            agent-shell-deck--mark 'failed
-            agent-shell-deck--detail "agent process exited"))
-    (agent-shell-deck--notify buffer 'exited)
+    (let ((detail (with-current-buffer buffer
+                    (or (and (eq agent-shell-deck--mark 'failed) agent-shell-deck--detail)
+                        "agent process exited"))))
+      (with-current-buffer buffer
+        (setq agent-shell-deck--exited t
+              agent-shell-deck--pending nil
+              agent-shell-deck--changed (current-time)
+              agent-shell-deck--mark 'failed
+              agent-shell-deck--detail detail))
+      ;; Without a reason, the kind says it all.
+      (agent-shell-deck--notify buffer 'exited
+                                (unless (equal detail "agent process exited")
+                                  (agent-shell-deck--first-line detail))))
     (agent-shell-deck--schedule-update)))
 
 (defun agent-shell-deck--track (&optional buffer)

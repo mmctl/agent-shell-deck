@@ -127,7 +127,7 @@ that receive it:
 | `input` | the agent asks a question | the question |
 | `unread` | a turn completed, unless interrupted | why it stopped, if unusual |
 | `failed` | a request failed | the error |
-| `exited` | the agent process exited | none |
+| `exited` | the agent process exited | the failure just before, if any |
 | `reminder` | a request is unanswered after `agent-shell-idle-timeout` (once) | what is awaited |
 
 By default every kind goes to the echo area, and, when Emacs has D-Bus

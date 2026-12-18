@@ -154,8 +154,10 @@ window of a focused frame is not marked; errors are always marked.  `permission`
 answered or interrupted.
 
 Not observable, and therefore not represented: an agent whose turn ended
-with a question in prose (it is `unread`, like any other completion);
-the reason an agent process exited.
+with a question in prose (it is `unread`, like any other completion).
+An agent dying in a turn first fails its pending request (acp puts the
+exit status in that error), then exits; the exit keeps that failure as
+its reason.  An idle agent's exit has none.
 
 Known limitations:
 - `input` needs elicitation, which agent-shell 0.96.1 keeps behind the

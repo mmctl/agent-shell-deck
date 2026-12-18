@@ -83,6 +83,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- An agent dying in a turn keeps the failure that preceded its exit,
+  which names the exit status, as its reason, in the list and in the
+  `exited` notification, instead of "agent process exited".
 - `M-x customize-group RET agent-shell-deck` shows the dashboard,
   workspace and worktree options before those files are loaded.
 - Installing with `package-vc-install` no longer byte-compiles the

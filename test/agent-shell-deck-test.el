@@ -182,6 +182,27 @@ created on first use in a directory unrelated to the shell's."
       ;; Exit seen without an exit notification needs no attention...
       (should-not (agent-shell-deck-session-attention-p (agent-shell-deck-session shell))))))
 
+(ert-deftest agent-shell-deck-test-exit-after-failure-keeps-reason ()
+  ;; An agent dying mid-turn fails its pending request first (acp reports
+  ;; the exit status there), then exits; the exit keeps that reason.
+  (agent-shell-deck-test--with-fake
+    (let* ((shell (agent-shell-deck-test--shell "s"))
+           (agent-shell-deck-mode t)
+           (reason "Agent process ended before completing request: exited abnormally with code 3")
+           (notified (agent-shell-deck-test--with-recorded
+                       (agent-shell-deck-test--event shell 'error :message reason)
+                       (agent-shell-deck--on-exit shell))))
+      (should (eq (agent-shell-deck-test--state shell) 'exited))
+      (should (equal (agent-shell-deck-session-detail (agent-shell-deck-session shell)) reason))
+      (should (equal (mapcar #'cdr notified) `((failed ,reason) (exited ,reason))))
+      ;; A failure already acknowledged is not the exit's reason.
+      (let ((other (agent-shell-deck-test--shell "other")))
+        (agent-shell-deck-test--event other 'error :message "old")
+        (agent-shell-deck-acknowledge (list other))
+        (agent-shell-deck--on-exit other)
+        (should (equal (agent-shell-deck-session-detail (agent-shell-deck-session other))
+                       "agent process exited"))))))
+
 (ert-deftest agent-shell-deck-test-exit-notification-marks-failed ()
   (agent-shell-deck-test--with-fake
     (let ((shell (agent-shell-deck-test--shell "s"))
@@ -423,7 +444,8 @@ Each entry is (SECONDS FUNCTION . ARGS), newest first."
             (,shell unread "token limit reached")
             (,shell unread "something_new")
             (,shell failed "rate limited")
-            (,shell exited nil))))))))
+            ;; The exit keeps the failure that preceded it as its reason.
+            (,shell exited "rate limited"))))))))
 
 (ert-deftest agent-shell-deck-test-notifiers-routed-by-kind ()
   (agent-shell-deck-test--with-fake

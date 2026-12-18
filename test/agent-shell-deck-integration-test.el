@@ -175,6 +175,10 @@ Submitting displays the shell; a shell being looked at is not marked."
     (agent-shell-deck-test--submit shell "exit")
     (agent-shell-deck-test--wait
      (lambda () (eq (agent-shell-deck-test--state shell) 'exited)))
+    ;; Dying in a turn, the agent first failed its request; acp's
+    ;; message, with the exit status, stays the reason.
+    (should (string-match-p "exited abnormally with code 3"
+                            (agent-shell-deck-session-detail (agent-shell-deck-session shell))))
     (should (agent-shell-deck-session-attention-p (agent-shell-deck-session shell)))
     (agent-shell-deck-acknowledge (list shell))
     (should (eq (agent-shell-deck-test--state shell) 'exited))

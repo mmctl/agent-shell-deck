@@ -66,7 +66,9 @@ or redefined.
 Each private access is wrapped in `ignore-errors` or `fboundp` and
 covered by a test that runs against the real `agent-shell`, so
 a structural change upstream degrades one column instead of breaking the
-dashboard, and the test suite reports it.  The unsent-input check is
+dashboard, and the test suite reports it.  The three viewport functions
+are only checked with `fboundp`: removed, they fall back to the shell;
+with a changed signature, displaying a session signals an error.  The unsent-input check is
 the exception: it fails closed, because failing open would merge the
 user's draft into a prompt.
 

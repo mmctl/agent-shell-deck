@@ -44,8 +44,10 @@
 ;; Those uses fail soft: a structural change upstream yields nil, which
 ;; the UI shows as an empty column or an unacknowledged session, rather
 ;; than an error, and without the viewport functions a session is shown
-;; through its shell.  The exception is the unsent-input check, which
-;; fails closed: without it, nothing is sent.
+;; through its shell.  The viewport functions are only checked to exist,
+;; though: a changed signature shows as an error when displaying a
+;; session.  The unsent-input check fails closed: without it, nothing is
+;; sent.
 ;;
 ;; Two event payloads are read beyond what upstream documents, for the
 ;; text of notifications: the tool call of a permission request and the

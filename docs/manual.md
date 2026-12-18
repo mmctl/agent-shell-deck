@@ -126,12 +126,15 @@ that receive it:
 | `exited` | the agent process exited | none |
 | `reminder` | a request is unanswered after `agent-shell-idle-timeout` (once) | what is awaited |
 
-By default every kind goes to the echo area, and every kind but
-`unread` also to a desktop notification (freedesktop, via D-Bus).
-Desktop notifications appear only while Emacs has no focus
-(`agent-shell-deck-notify-desktop-unfocused-only`), one per session.
-Clicking one shows the session; it is withdrawn once the session no
-longer needs you.
+By default every kind goes to the echo area, and, when Emacs has D-Bus
+support, every kind but `unread` also to a desktop notification
+(freedesktop).  Desktop notifications appear only while Emacs has no
+focus (`agent-shell-deck-notify-desktop-unfocused-only`), one per
+session.  Clicking one shows the session; it is withdrawn once the
+session no longer needs you.  If no notification service answers (no
+session bus, as over SSH), you are warned once and desktop
+notifications stay off until `agent-shell-deck-mode` is turned off and
+on.
 
 A notifier takes the shell buffer, the kind and the detail (a string or
 nil).  For example, with the alert package and no completed turns:

@@ -501,7 +501,10 @@ is routed to `agent-shell-deck-notify-desktop'."
          (closed nil)
          (next-id 0)
          (capabilities '(:actions :body :body-markup))
+         (capability-queries 0)
+         (service t)
          (agent-shell-deck--desktop-notifications nil)
+         (agent-shell-deck--desktop-capabilities 'unknown)
          (agent-shell-deck-notify-desktop-unfocused-only t)
          (agent-shell-deck-notifiers
           (mapcar (lambda (kind) (list kind #'agent-shell-deck-notify-desktop))
@@ -515,7 +518,8 @@ is routed to `agent-shell-deck-notify-desktop'."
                ((symbol-function 'notifications-close-notification)
                 (lambda (id &rest _) (push id closed)))
                ((symbol-function 'notifications-get-capabilities)
-                (lambda (&rest _) capabilities)))
+                (lambda (&rest _) (cl-incf capability-queries) capabilities))
+               ((symbol-function 'dbus-ping) (lambda (&rest _) service)))
        ,@body)))
 
 (ert-deftest agent-shell-deck-test-desktop-only-while-unfocused ()
@@ -554,6 +558,33 @@ is routed to `agent-shell-deck-notify-desktop'."
           (should (equal (plist-get params :body) "failed: boom"))
           (should (eq (plist-get params :urgency) 'normal)))))))
 
+(ert-deftest agent-shell-deck-test-desktop-without-service-warns-once ()
+  ;; Without a session bus or notification server (SSH, WSL, containers),
+  ;; every attempt would fail, and notifications.el would print each
+  ;; failure over the echo-area notification.
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s"))
+          (warnings nil))
+      (agent-shell-deck-test--with-desktop
+        (setq service nil)
+        (cl-letf (((symbol-function 'display-warning)
+                   (lambda (_type message &rest _) (push message warnings))))
+          (agent-shell-deck-test--event shell 'error :message "one")
+          (agent-shell-deck-test--event shell 'error :message "two"))
+        (should-not popups)
+        (should (= (length warnings) 1))
+        (should (string-match-p "agent-shell-deck-notify-desktop" (car warnings)))))))
+
+(ert-deftest agent-shell-deck-test-desktop-asks-capabilities-once ()
+  (agent-shell-deck-test--with-fake
+    (let ((a (agent-shell-deck-test--shell "a"))
+          (b (agent-shell-deck-test--shell "b")))
+      (agent-shell-deck-test--with-desktop
+        (agent-shell-deck-test--event a 'error :message "one")
+        (agent-shell-deck-test--event b 'error :message "two")
+        (should (= (length popups) 2))
+        (should (= capability-queries 1))))))
+
 (ert-deftest agent-shell-deck-test-desktop-escapes-markup ()
   (agent-shell-deck-test--with-fake
     (let ((shell (agent-shell-deck-test--shell "s")))
@@ -562,7 +593,8 @@ is routed to `agent-shell-deck-notify-desktop'."
         (should (equal (plist-get (cdar popups) :body)
                        "failed: &lt;b&gt;x&lt;/b&gt; &amp; y"))
         ;; A server without markup shows the text as it is.
-        (setq capabilities '(:body))
+        (setq capabilities '(:body)
+              agent-shell-deck--desktop-capabilities 'unknown)
         (agent-shell-deck-test--event shell 'error :message "<b>x</b> & y")
         (should (equal (plist-get (cdar popups) :body) "failed: <b>x</b> & y"))))))
 

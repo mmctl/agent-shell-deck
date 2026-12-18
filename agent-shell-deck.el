@@ -450,6 +450,7 @@ KIND and DETAIL are as passed to the functions in
 (declare-function notifications-notify "notifications")
 (declare-function notifications-close-notification "notifications")
 (declare-function notifications-get-capabilities "notifications")
+(declare-function dbus-ping "dbus")
 
 (defvar agent-shell-deck--desktop-notifications nil
   "Alist from shell buffer to the id of its shown desktop notification.")
@@ -487,6 +488,32 @@ Emacs 31 only, so its terminal name is compared instead."
   (replace-regexp-in-string
    "[&<>]" (lambda (c) (pcase c ("&" "&amp;") ("<" "&lt;") (_ "&gt;"))) text t t))
 
+(defvar agent-shell-deck--desktop-capabilities 'unknown
+  "Capabilities of the desktop notification service, once asked.
+`unknown' until the first desktop notification, `unavailable' if no
+service answered.")
+
+(defun agent-shell-deck--desktop-capabilities ()
+  "Return the notification service's capabilities, or `unavailable'.
+Asked once, until `agent-shell-deck-mode' is turned off: without a
+session bus or notification server (over SSH, in a container), every
+notification would fail, and notifications.el would print each failure
+over the echo-area notification.  A missing service is warned about
+once."
+  (when (eq agent-shell-deck--desktop-capabilities 'unknown)
+    (setq agent-shell-deck--desktop-capabilities
+          (if (and (featurep 'dbusbind)
+                   (require 'notifications nil t)
+                   (dbus-ping :session "org.freedesktop.Notifications" 1000))
+              (notifications-get-capabilities)
+            (display-warning
+             'agent-shell-deck
+             "No desktop notification service answers on the D-Bus session bus, so \
+desktop notifications are off.  To stop trying, remove \
+`agent-shell-deck-notify-desktop' from `agent-shell-deck-notifiers'.")
+            'unavailable)))
+  agent-shell-deck--desktop-capabilities)
+
 (defun agent-shell-deck-notify-desktop (buffer kind detail)
   "Show the KIND notification with DETAIL about shell BUFFER on the desktop.
 Uses the freedesktop notification service over D-Bus.  Nothing is shown
@@ -495,14 +522,14 @@ while an Emacs frame has focus, if
 has at most one notification: a new one replaces it, and it is closed
 once the session no longer needs attention.  Clicking it shows the
 session."
-  (unless (and agent-shell-deck-notify-desktop-unfocused-only
-               (agent-shell-deck--emacs-focused-p))
-    (require 'notifications)
+  (unless (or (and agent-shell-deck-notify-desktop-unfocused-only
+                   (agent-shell-deck--emacs-focused-p))
+              (eq (agent-shell-deck--desktop-capabilities) 'unavailable))
     (let* ((text (agent-shell-deck-notification-text kind detail))
            (previous (alist-get buffer agent-shell-deck--desktop-notifications))
            (id (apply #'notifications-notify
                       :title (buffer-name buffer)
-                      :body (if (memq :body-markup (notifications-get-capabilities))
+                      :body (if (memq :body-markup (agent-shell-deck--desktop-capabilities))
                                 (agent-shell-deck--escape-markup text)
                               text)
                       :urgency 'normal
@@ -899,6 +926,7 @@ current.  The dashboard enables this mode when opened."
       (cancel-timer agent-shell-deck--update-timer)
       (setq agent-shell-deck--update-timer nil))
     (agent-shell-deck--desktop-close t)
+    (setq agent-shell-deck--desktop-capabilities 'unknown)
     (setq agent-shell-deck--mode-line-string nil)
     (force-mode-line-update t)))
 

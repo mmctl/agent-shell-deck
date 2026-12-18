@@ -73,6 +73,27 @@
              (when (buffer-live-p buffer)
                (kill-buffer buffer))))))))
 
+(defconst agent-shell-deck-test--kinds
+  '(permission input unread failed exited reminder)
+  "Every notification kind.")
+
+(defvar agent-shell-deck-test--notified nil
+  "Notifications recorded by `agent-shell-deck-test--record', newest first.")
+
+(defun agent-shell-deck-test--record (buffer kind detail)
+  "Record the KIND notification with DETAIL about BUFFER."
+  (push (list buffer kind detail) agent-shell-deck-test--notified))
+
+(defmacro agent-shell-deck-test--with-recorded (&rest body)
+  "Run BODY recording notifications of every kind; return them, oldest first."
+  (declare (indent 0))
+  `(let ((agent-shell-deck-test--notified nil)
+         (agent-shell-deck-notifiers
+          (mapcar (lambda (kind) (list kind #'agent-shell-deck-test--record))
+                  agent-shell-deck-test--kinds)))
+     ,@body
+     (reverse agent-shell-deck-test--notified)))
+
 (defun agent-shell-deck-test--view-buffer (buffer)
   "Return the buffer showing fake shell BUFFER, as the compat layer does.
 With `agent-shell-prefer-viewport-interaction', that is its viewport,
@@ -166,8 +187,8 @@ created on first use in a directory unrelated to the shell's."
     (let ((shell (agent-shell-deck-test--shell "s"))
           (agent-shell-deck-mode t))
       (kill-buffer shell)
-      (agent-shell-deck--on-exit shell)
-      (should-not (agent-shell-deck-sessions)))))
+      (should-not (agent-shell-deck-test--with-recorded
+                    (agent-shell-deck--on-exit shell))))))
 
 ;;;; Event transitions and acknowledgement
 
@@ -256,6 +277,70 @@ created on first use in a directory unrelated to the shell's."
             (should (eq (window-buffer window) (agent-shell-deck-test--get shell :viewport)))
             (should-not (eq window (selected-window)))))))))
 
+(ert-deftest agent-shell-deck-test-viewport-counts-as-the-shell ()
+  ;; Looking at a session's viewport is looking at the session.
+  (agent-shell-deck-test--with-fake
+    (let* ((agent-shell-prefer-viewport-interaction t)
+           (shell (agent-shell-deck-test--shell "s"))
+           (viewport (agent-shell-deck-compat-view-buffer shell)))
+      (cl-letf (((symbol-function 'frame-focus-state) (lambda (&rest _) t)))
+        (save-window-excursion
+          (switch-to-buffer viewport)
+          (should-not (agent-shell-deck-test--with-recorded
+                        (agent-shell-deck-test--event shell 'turn-complete
+                                                      :stop-reason "end_turn")))
+          (should (eq (agent-shell-deck-test--state shell) 'ready))
+          (switch-to-buffer "*scratch*")
+          (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
+          (should (eq (agent-shell-deck-test--state shell) 'unread))
+          (switch-to-buffer viewport)
+          (agent-shell-deck--acknowledge-selected)
+          (should (eq (agent-shell-deck-test--state shell) 'ready)))))))
+
+(ert-deftest agent-shell-deck-test-selecting-a-window-acknowledges ()
+  ;; Selecting a window that already shows the session, as opposed to
+  ;; showing it in the selected window, runs the selection hook.
+  (agent-shell-deck-test--with-fake
+    (let ((shell (agent-shell-deck-test--shell "s")))
+      (cl-letf (((symbol-function 'frame-focus-state) (lambda (&rest _) t)))
+        (save-window-excursion
+          (delete-other-windows)
+          (switch-to-buffer "*scratch*")
+          (let ((other (split-window)))
+            (set-window-buffer other shell)
+            (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
+            (should (eq (agent-shell-deck-test--state shell) 'unread))
+            (agent-shell-deck-mode 1)
+            (unwind-protect
+                (progn
+                  (select-window other)
+                  (run-hook-with-args 'window-selection-change-functions (selected-frame))
+                  (should (eq (agent-shell-deck-test--state shell) 'ready)))
+              (agent-shell-deck-mode -1))))))))
+
+(ert-deftest agent-shell-deck-test-reload-one-session ()
+  ;; A conversation is resumed without asking; losing one is confirmed.
+  (agent-shell-deck-test--with-fake
+    (let ((with-id (agent-shell-deck-test--shell "a" :session-id "s1"))
+          (without (agent-shell-deck-test--shell "b"))
+          (restarted nil)
+          (asked 0)
+          (answer nil))
+      (cl-letf (((symbol-function 'agent-shell-deck-compat-restart)
+                 (lambda (buffer &optional id) (push (cons buffer id) restarted)))
+                ((symbol-function 'y-or-n-p) (lambda (&rest _) (cl-incf asked) answer)))
+        (agent-shell-deck-reload (list with-id))
+        (should (equal restarted (list (cons with-id "s1"))))
+        (should (= asked 0))
+        (setq restarted nil)
+        (should-error (agent-shell-deck-reload (list without)) :type 'user-error)
+        (should-not restarted)
+        (should (= asked 1))
+        (setq answer t)
+        (agent-shell-deck-reload (list with-id) t)
+        (should (equal restarted (list (cons with-id nil))))
+        (should (= asked 2))))))
+
 (ert-deftest agent-shell-deck-test-acknowledge-on-visit ()
   (agent-shell-deck-test--with-fake
     (let ((shell (agent-shell-deck-test--shell "s")))
@@ -279,27 +364,6 @@ created on first use in a directory unrelated to the shell's."
       (should-not (seq-some #'agent-shell-deck-session-attention-p (agent-shell-deck-sessions))))))
 
 ;;;; Notifications
-
-(defconst agent-shell-deck-test--kinds
-  '(permission input unread failed exited reminder)
-  "Every notification kind.")
-
-(defvar agent-shell-deck-test--notified nil
-  "Notifications recorded by `agent-shell-deck-test--record', newest first.")
-
-(defun agent-shell-deck-test--record (buffer kind detail)
-  "Record the KIND notification with DETAIL about BUFFER."
-  (push (list buffer kind detail) agent-shell-deck-test--notified))
-
-(defmacro agent-shell-deck-test--with-recorded (&rest body)
-  "Run BODY recording notifications of every kind; return them, oldest first."
-  (declare (indent 0))
-  `(let ((agent-shell-deck-test--notified nil)
-         (agent-shell-deck-notifiers
-          (mapcar (lambda (kind) (list kind #'agent-shell-deck-test--record))
-                  agent-shell-deck-test--kinds)))
-     ,@body
-     (reverse agent-shell-deck-test--notified)))
 
 (defmacro agent-shell-deck-test--with-timers (&rest body)
   "Run BODY with timers recorded in `timers' instead of started.
@@ -742,8 +806,9 @@ the warning texts reported."
   (agent-shell-deck-test--with-fake
     (let ((shell (agent-shell-deck-test--shell "s")))
       (kill-buffer shell)
-      (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
-      (should-not (agent-shell-deck-sessions)))))
+      (should-not (agent-shell-deck-test--with-recorded
+                    (agent-shell-deck-test--event shell 'turn-complete :stop-reason "end_turn")
+                    (agent-shell-deck-test--event shell 'error :message "x"))))))
 
 ;;;; Sorting and grouping
 
@@ -967,9 +1032,9 @@ Only the files location detection reads are written."
           (b (agent-shell-deck-test--shell "beta-shell"))
           (dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*")))
       (unwind-protect
-          (with-current-buffer dashboard
+          (agent-shell-deck-test--with-frame-width
             (agent-shell-deck-test--event a 'turn-complete :stop-reason "end_turn")
-            (agent-shell-deck-dashboard--print)
+            (agent-shell-deck-test--render dashboard 100)
             (let ((text (buffer-string)))
               (should (string-match-p "^No project (2, 1 needs you)" text))
               (should (string-match-p "alpha-shell.*Fix the bug.*M1" text))

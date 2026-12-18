@@ -318,12 +318,18 @@ session, else the full dashboard."
 (defun agent-shell-deck-workspace--open (scope name)
   "Switch to the workspace tab for SCOPE, creating it under NAME if needed.
 If it is the current tab already, switch to the most recently used
-other tab instead."
+other tab instead, unless its sidebar is gone (the tab was brought back
+with `tab-bar-undo-close-tab'): then show the sidebar."
   (agent-shell-deck--ensure-mode)
   (let ((tab (agent-shell-deck-workspace--tab scope)))
     (cond
      ((and tab (eq (car tab) 'current-tab))
-      (tab-bar-switch-to-recent-tab))
+      (if (agent-shell-deck-workspace--find-sidebar scope)
+          (tab-bar-switch-to-recent-tab)
+        ;; Back through `tab-bar-undo-close-tab': the close killed the
+        ;; sidebar.
+        (agent-shell-deck-workspace-show-sidebar scope)
+        (agent-shell-deck--schedule-update)))
      (tab
       (agent-shell-deck-workspace--select-tab tab)
       (agent-shell-deck-workspace-show-sidebar scope))
@@ -467,6 +473,8 @@ workspace tab for its scope, however that tab is closed."
 (defun agent-shell-deck-workspace-toggle-sidebar ()
   "Show or hide the sidebar in the workspace."
   (interactive)
+  (unless (agent-shell-deck-workspace-active-p)
+    (user-error "Not in an agent workspace tab"))
   (if-let* ((window (agent-shell-deck-workspace--sidebar-window)))
       (delete-window window)
     (agent-shell-deck-workspace-show-sidebar)))

@@ -201,6 +201,26 @@
         (should (equal (agent-shell-deck-test--main-buffers) (list a b)))
         (should (eq (window-buffer) a))))))
 
+(ert-deftest agent-shell-deck-workspace-test-reopen-restores-sidebar ()
+  ;; `tab-bar-undo-close-tab' brings a workspace tab back without the
+  ;; sidebar its close killed; the workspace command restores it there
+  ;; instead of leaving.
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--shell "s")
+    (agent-shell-deck-workspace)
+    (tab-bar-close-tab)
+    (tab-bar-undo-close-tab)
+    (should (agent-shell-deck-workspace-active-p))
+    (should-not (agent-shell-deck-workspace--sidebar-window))
+    (agent-shell-deck-workspace)
+    (should (agent-shell-deck-workspace-active-p))
+    (should (agent-shell-deck-workspace--sidebar-window))))
+
+(ert-deftest agent-shell-deck-workspace-test-toggle-sidebar-needs-workspace ()
+  (agent-shell-deck-test--with-workspace
+    (should-error (agent-shell-deck-workspace-toggle-sidebar) :type 'user-error)
+    (should-not (agent-shell-deck-workspace--sidebar-window))))
+
 (ert-deftest agent-shell-deck-workspace-test-close ()
   (agent-shell-deck-test--with-workspace
     (agent-shell-deck-test--shell "s")

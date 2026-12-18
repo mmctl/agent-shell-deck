@@ -181,7 +181,8 @@ Sidebar keys, besides the dashboard's:
 
 Also: `agent-shell-deck-workspace-close`,
 `agent-shell-deck-workspace-toggle-sidebar`.  Workspace tabs may be
-renamed.
+renamed.  A workspace tab brought back with `tab-bar-undo-close-tab`
+has no sidebar; the workspace command restores it.
 
 ### Project workspaces
 

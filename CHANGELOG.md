@@ -37,6 +37,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   permission, the question asked, why a turn stopped, or the error.
 - Reminders for a permission request or question still unanswered after
   agent-shell's `agent-shell-idle-timeout`.
+- The workspace, opened without sessions as after restarting Emacs,
+  offers to restore the sessions open at the last exit, through
+  agent-shell's `agent-shell-restore-all-sessions`, into its main area.
 - Desktop notifications (`agent-shell-deck-notify-desktop`, freedesktop
   D-Bus), on by default, when Emacs has D-Bus support, for every kind
   but `unread` while Emacs has no focus.  One per session; clicking
@@ -53,6 +56,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `agent-shell-deck-resume`) offers the known projects through
   `project-prompter`, defaulting to the project at point, instead of
   reading a directory name.
+- A workspace without sessions leaves the main area as it was, instead
+  of showing the empty dashboard beside the empty sidebar.
 - Sessions are grouped by the project project.el finds, instead of by
   Git repository first.  A backend in `project-find-functions` that
   claims a directory containing repositories now groups them together,

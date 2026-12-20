@@ -12,7 +12,8 @@ selects the behavior:
   "refuse"      end the turn with stop reason "refusal"
   anything else stream one chunk and end the turn
 
-With --fail-new, session/new is answered with a JSON-RPC error.
+With --fail-new, session/new is answered with a JSON-RPC error.  With
+--load, the agent supports session/load, of any session id.
 """
 
 import json
@@ -104,7 +105,7 @@ def handle(message):
         return
     if method == "initialize":
         respond(request_id, {"protocolVersion": 1,
-                             "agentCapabilities": {"loadSession": False},
+                             "agentCapabilities": {"loadSession": "--load" in sys.argv},
                              "authMethods": []})
     elif method == "session/new" and "--fail-new" in sys.argv:
         respond(request_id, error={"code": -32000, "message": "mock session refused"})
@@ -114,6 +115,8 @@ def handle(message):
                                         "availableModels": [
                                             {"modelId": "mock-model",
                                              "name": "Mock Model"}]}})
+    elif method == "session/load" and "--load" in sys.argv:
+        respond(request_id, {})
     elif method == "session/prompt":
         handle_prompt(request_id, params)
     elif method == "session/cancel":

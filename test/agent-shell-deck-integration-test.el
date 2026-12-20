@@ -18,6 +18,9 @@
 (setq user-emacs-directory
       (file-name-as-directory (make-temp-file "deck-test-emacs-" t)))
 (setq shell-maker-root-path user-emacs-directory)
+;; Read once agent-shell is loaded, and deleted by restoring.
+(setq agent-shell--saved-sessions-file
+      (expand-file-name "agent-shell/sessions.eld" user-emacs-directory))
 
 (defconst agent-shell-deck-test--mock-agent
   (expand-file-name "mock-acp-agent.py"
@@ -421,6 +424,59 @@ picker was shown, which answers with its default."
       (dolist (name (list agent-shell-deck-workspace--sidebar-name
                           agent-shell-deck-dashboard-buffer-name))
         (when (get-buffer name) (kill-buffer name)))
+      (agent-shell-deck-mode -1)
+      (delete-directory directory t))))
+
+(ert-deftest agent-shell-deck-integration-workspace-restores-saved-sessions ()
+  ;; After restarting Emacs, the empty workspace offers agent-shell's
+  ;; saved sessions and shows the first restored one in its main area,
+  ;; though agent-shell alone would pop up a window for it.
+  (skip-unless (executable-find "python3"))
+  (require 'agent-shell-deck-workspace)
+  (let* ((agent-shell-display-action '(display-buffer-pop-up-window))
+         (agent-shell-agent-configs (list (agent-shell-deck-test--mock-config "--load")))
+         (agent-shell-deck-notifiers nil)
+         (agent-shell-inhibit-system-sleep nil)
+         (agent-shell-show-welcome-message nil)
+         (agent-shell-transcript-file-path-function nil)
+         (shell-maker-prompt-before-killing-buffer nil)
+         (directory (file-name-as-directory (make-temp-file "deck-test-" t)))
+         (tabs (length (funcall tab-bar-tabs-function)))
+         (asked nil)
+         (shell nil))
+    (unwind-protect
+        (progn
+          (make-directory (file-name-directory agent-shell--saved-sessions-file) t)
+          (with-temp-file agent-shell--saved-sessions-file
+            (prin1 `(((:identifier . mock)
+                      (:session-id . "mock-session-1")
+                      (:cwd . ,directory)
+                      (:buffer-name . "Mock @ saved")
+                      (:fixed-name . nil)))
+                   (current-buffer)))
+          (agent-shell-deck-mode 1)
+          (set-frame-size (selected-frame) 160 50)
+          (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (setq asked prompt) t)))
+            (agent-shell-deck-workspace))
+          (should (string-match-p "Restore 1 agent-shell session" asked))
+          (setq shell (car (agent-shell-deck-compat-buffers)))
+          (should (equal (buffer-local-value 'default-directory shell) directory))
+          (agent-shell-deck-test--wait
+           (lambda () (eq (agent-shell-deck-test--state shell) 'ready)))
+          (should (equal (agent-shell-deck-compat-session-id shell) "mock-session-1"))
+          (should (equal (mapcar #'window-buffer (agent-shell-deck-workspace--main-windows))
+                         (list shell)))
+          (should (agent-shell-deck-workspace--sidebar-window))
+          (should-not (file-exists-p agent-shell--saved-sessions-file)))
+      (when (buffer-live-p shell) (kill-buffer shell))
+      (while (> (length (funcall tab-bar-tabs-function)) tabs)
+        (tab-bar-close-tab))
+      (dolist (buffer (buffer-list))
+        (when (provided-mode-derived-p (buffer-local-value 'major-mode buffer)
+                                       'agent-shell-deck-dashboard-mode)
+          (kill-buffer buffer)))
+      (when (file-exists-p agent-shell--saved-sessions-file)
+        (delete-file agent-shell--saved-sessions-file))
       (agent-shell-deck-mode -1)
       (delete-directory directory t))))
 

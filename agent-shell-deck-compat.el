@@ -314,6 +314,17 @@ be checked.  The check and the submission run without yielding."
               'sent)
         (_ (user-error "Unsent input at its prompt"))))))
 
+(defun agent-shell-deck-compat-restore-saved ()
+  "Offer to restore the sessions of shells open when Emacs last exited.
+agent-shell asks first, and forgets them once answered.  The first
+restored shell is displayed through `display-buffer', so a caller may
+bind `display-buffer-overriding-action'."
+  (condition-case nil
+      (agent-shell-restore-all-sessions)
+    ;; Its only user error says there is nothing to restore: none were
+    ;; saved, or all are open already.
+    (user-error nil)))
+
 (defun agent-shell-deck-compat-select-config (prompt)
   "Return the agent configuration to start, reading it with PROMPT.
 As agent-shell does, an `agent-shell-preferred-agent-config' set to an

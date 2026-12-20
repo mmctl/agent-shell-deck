@@ -24,6 +24,9 @@ set TMPDIR elsewhere" temporary-file-directory (project-root project)))
 (defvar agent-shell-deck-test--fake nil
   "Alist from fake shell buffer to its plist of upstream state.")
 
+(defvar agent-shell-deck-test--restores 0
+  "Times the deck offered to restore saved sessions.")
+
 (defun agent-shell-deck-test--get (buffer key)
   "Return fake upstream KEY of BUFFER."
   (plist-get (alist-get buffer agent-shell-deck-test--fake) key))
@@ -37,6 +40,7 @@ set TMPDIR elsewhere" temporary-file-directory (project-root project)))
   "Run BODY with the compat layer replaced by the fake."
   (declare (indent 0))
   `(let ((agent-shell-deck-test--fake nil)
+         (agent-shell-deck-test--restores 0)
          (agent-shell-deck-notifiers nil)
          (agent-shell-deck-update-functions nil)
          (mode-was agent-shell-deck-mode)
@@ -75,6 +79,9 @@ set TMPDIR elsewhere" temporary-file-directory (project-root project)))
                ((symbol-function 'agent-shell-deck-compat-subscribe)
                 (lambda (&rest _) 'token))
                ((symbol-function 'agent-shell-deck-compat-unsubscribe) #'ignore)
+               ;; The real one reads, and deletes, the user's saved sessions.
+               ((symbol-function 'agent-shell-deck-compat-restore-saved)
+                (lambda () (cl-incf agent-shell-deck-test--restores)))
                ((symbol-function 'agent-shell-deck--schedule-update) #'ignore))
        (unwind-protect (progn ,@body)
          ;; Commands enable the mode, which hooks into the real

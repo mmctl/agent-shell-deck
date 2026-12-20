@@ -97,11 +97,24 @@
     (agent-shell-deck-workspace)
     (should (agent-shell-deck-workspace--sidebar-window))))
 
-(ert-deftest agent-shell-deck-workspace-test-empty-shows-dashboard ()
+(ert-deftest agent-shell-deck-workspace-test-empty-keeps-buffer-and-offers-restore ()
+  ;; Without sessions, the sidebar says so; the main area keeps what was
+  ;; shown, and the sessions open when Emacs last exited are offered,
+  ;; once, when the tab is created.
   (agent-shell-deck-test--with-workspace
     (agent-shell-deck-workspace)
     (should (equal (mapcar #'buffer-name (agent-shell-deck-test--main-buffers))
-                   (list agent-shell-deck-dashboard-buffer-name)))))
+                   '("*scratch*")))
+    (should (= agent-shell-deck-test--restores 1))
+    (agent-shell-deck-workspace)
+    (agent-shell-deck-workspace)
+    (should (= agent-shell-deck-test--restores 1))))
+
+(ert-deftest agent-shell-deck-workspace-test-restore-not-offered-with-sessions ()
+  (agent-shell-deck-test--with-workspace
+    (agent-shell-deck-test--shell "s")
+    (agent-shell-deck-workspace)
+    (should (= agent-shell-deck-test--restores 0))))
 
 (ert-deftest agent-shell-deck-workspace-test-visit-uses-main-area ()
   (agent-shell-deck-test--with-workspace
@@ -320,8 +333,9 @@
   ;; C-o on the full dashboard in the main area keeps the dashboard.
   (agent-shell-deck-test--with-workspace
     (agent-shell-deck-workspace)
-    (let ((dashboard (window-buffer (car (agent-shell-deck-workspace--main-windows))))
+    (let ((dashboard (agent-shell-deck-dashboard-buffer agent-shell-deck-dashboard-buffer-name))
           (shell (agent-shell-deck-test--shell "s")))
+      (set-window-buffer (car (agent-shell-deck-workspace--main-windows)) dashboard)
       (select-window (get-buffer-window dashboard))
       (with-current-buffer dashboard
         (agent-shell-deck-dashboard--print)

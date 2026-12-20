@@ -176,6 +176,12 @@ warning.
 a side window, the most urgent one in the main area.  Run it again to go
 back.
 
+Opened without any session, as after restarting Emacs, it offers to
+restore the sessions open when Emacs last exited (agent-shell's
+`agent-shell-restore-all-sessions`), into the main area.  agent-shell
+forgets them once answered.  Otherwise the main area keeps the buffer
+shown before.
+
 While it is the current tab, sessions shown through agent-shell-deck
 (lists, `j`, new sessions and worktrees) use the main area; other
 buffers display as usual.  Rules for agent-shell buffers in your

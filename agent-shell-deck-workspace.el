@@ -304,14 +304,13 @@ SCOPE defaults to that of the current tab, else `all'."
 (defun agent-shell-deck-workspace--initial-buffer (scope)
   "Return the buffer to show in the main area of a new workspace for SCOPE.
 The most urgent session needing attention, else the most recently used
-session, else the full dashboard."
+session, else nil: the sidebar already says there is none."
   (let ((sessions (agent-shell-deck-workspace--sessions scope)))
-    (if-let* ((session (or (car (agent-shell-deck-sort-sessions
-                                 (seq-filter #'agent-shell-deck-session-attention-p
-                                             sessions)))
-                           (car sessions))))
-        (agent-shell-deck-compat-view-buffer (agent-shell-deck-session-buffer session))
-      (agent-shell-deck-dashboard-buffer agent-shell-deck-dashboard-buffer-name))))
+    (when-let* ((session (or (car (agent-shell-deck-sort-sessions
+                                   (seq-filter #'agent-shell-deck-session-attention-p
+                                               sessions)))
+                             (car sessions))))
+      (agent-shell-deck-compat-view-buffer (agent-shell-deck-session-buffer session)))))
 
 ;;;; Commands
 
@@ -319,7 +318,9 @@ session, else the full dashboard."
   "Switch to the workspace tab for SCOPE, creating it under NAME if needed.
 If it is the current tab already, switch to the most recently used
 other tab instead, unless its sidebar is gone (the tab was brought back
-with `tab-bar-undo-close-tab'): then show the sidebar."
+with `tab-bar-undo-close-tab'): then show the sidebar.  A new workspace
+listing every session, while there is none, offers to restore those
+open when Emacs last exited, into its main area."
   (agent-shell-deck--ensure-mode)
   (let ((tab (agent-shell-deck-workspace--tab scope)))
     (cond
@@ -343,11 +344,16 @@ with `tab-bar-undo-close-tab'): then show the sidebar."
         (delete-other-windows)
         ;; Not `switch-to-buffer': with `switch-to-buffer-obey-display-actions'
         ;; the user's rules could send the shell to another window.
-        (set-window-buffer (selected-window) buffer)
+        (when buffer
+          (set-window-buffer (selected-window) buffer))
         (set-window-dedicated-p (selected-window) nil)
         (tab-bar-rename-tab name)
         (agent-shell-deck-workspace--set-scope scope)
         (agent-shell-deck-workspace-show-sidebar scope)
+        (when (and (eq scope 'all) (not (agent-shell-deck-compat-buffers)))
+          (let ((display-buffer-overriding-action
+                 (or (agent-shell-deck--display-action) display-buffer-overriding-action)))
+            (agent-shell-deck-compat-restore-saved)))
         ;; Headings in other lists mark projects with a workspace tab.
         (agent-shell-deck--schedule-update))))))
 

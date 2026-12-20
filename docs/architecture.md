@@ -31,6 +31,7 @@ The package targets 1.0.10 only (decision 3 in `plan.md`).
 | `agent-shell-cwd-function` | choose the new shell's directory | defcustom, bound dynamically |
 | `agent-shell-session-strategy` | `prompt` lists resumable sessions | defcustom, bound dynamically |
 | `rename-buffer` | rename | since 1.0, agent-shell carries the viewport along and keeps the name across restarts and title changes |
+| `agent-shell-restore-all-sessions` | restore the sessions open at the last exit, from an empty workspace | asks first; signals a `user-error` when there are none |
 | `agent-shell-insert :text :submit :no-focus :shell-buffer` | send a prompt to an idle shell without showing it | submits whatever is typed at the prompt along with the text (see private access below) |
 | `agent-shell-busy-submit-default-function` | send a prompt to a shell in a turn | defcustom since 0.77.3; queue (default) or steer; never touches the prompt |
 | `agent-shell-steering-supported-p` | report whether a busy prompt was steered or queued | |

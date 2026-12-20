@@ -32,6 +32,7 @@ recomputes everything, including the cached project of each directory.
 | `r` | `agent-shell-deck-resume` | Start an agent, resuming an earlier session |
 | `t` | `agent-shell-deck-worktree-new` | Create a worktree and start an agent in it |
 | `p` | `agent-shell-deck-workspace-project` | Switch to the current project's workspace tab, or back |
+| `q` | `agent-shell-deck-workspace-close` | Close the current workspace tab, else this frame's "Agents" tab |
 
 ## Dashboard
 

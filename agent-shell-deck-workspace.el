@@ -458,6 +458,7 @@ is its repository."
          (user-error "Opened the workspace of %s, but the agent did not start: %s"
                      name (error-message-string err)))))))
 
+;;;###autoload
 (defun agent-shell-deck-workspace-close ()
   "Close the current workspace tab, or else this frame's main workspace.
 The main workspace is the one listing every session.

@@ -29,6 +29,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   README shows how to bind it in `project-prefix-map`.  Switching to the
   workspace of a project without sessions asks for an agent and starts
   it in the new tab.
+- `q` in `agent-shell-deck-command-map` closes the workspace tab
+  (`agent-shell-deck-workspace-close`).
 - Notifications by kind (`permission`, `input`, `unread`, `failed`,
   `exited`, `reminder`), each routed to its own list of notifiers in
   `agent-shell-deck-notifiers`.  They name the tool call awaiting

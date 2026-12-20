@@ -18,7 +18,7 @@ It is a frontend only: agents and their protocol stay in agent-shell.
 ## Requirements
 
 - Emacs 30.1 or newer
-- agent-shell 0.96.1 or newer, from MELPA
+- agent-shell 1.0.10 or newer, from MELPA
 - Optional: Git 2.31 or newer for worktrees, Magit for status
 
 ## Installation

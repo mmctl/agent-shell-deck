@@ -6,9 +6,10 @@ current when upstream changes.
 
 ## 1. Upstream integration surface
 
-Inspected: `agent-shell` 0.77.4 (MELPA 20260919) and 0.96.1 (upstream
-HEAD, 2026-11-13), `acp.el` 0.15.2 and 0.18.2, `shell-maker` 0.97.3 and
-0.98.2.  The package targets 0.96.1 only (decision 3 in `plan.md`).
+Inspected: `agent-shell` 0.77.4 (MELPA 20260919), 0.96.1 (upstream
+HEAD, 2026-11-13) and 1.0.10 (upstream HEAD, 2026-12-19), `acp.el`
+0.15.2, 0.18.2 and 0.21.1, `shell-maker` 0.97.3, 0.98.2 and 0.98.5.
+The package targets 1.0.10 only (decision 3 in `plan.md`).
 
 ### Public, documented API used
 
@@ -18,6 +19,7 @@ HEAD, 2026-11-13), `acp.el` 0.15.2 and 0.18.2, `shell-maker` 0.97.3 and
 | `agent-shell-status :shell-buffer` | `busy` / `blocked` / `ready` | `blocked` covers permission and elicitation |
 | `agent-shell-initialized-p :shell-buffer` | `starting` vs. established | documented as "stable public API" |
 | `agent-shell-session-id :shell-buffer` | session to resume on reload | documented as "stable public API" |
+| `agent-shell-session-title :shell-buffer` | title column | documented as "stable public API" since 1.0 |
 | `agent-shell-subscribe-to` / `agent-shell-unsubscribe` | event stream | the documented extension mechanism |
 | `agent-shell-mode-hook` | attach to new shells | upstream docstring: "call `agent-shell-subscribe-to' from here" |
 | `agent-shell-get-config` | agent identifier / display name | |
@@ -28,7 +30,7 @@ HEAD, 2026-11-13), `acp.el` 0.15.2 and 0.18.2, `shell-maker` 0.97.3 and
 | `agent-shell-select-config` | agent picker | |
 | `agent-shell-cwd-function` | choose the new shell's directory | defcustom, bound dynamically |
 | `agent-shell-session-strategy` | `prompt` lists resumable sessions | defcustom, bound dynamically |
-| `shell-maker-set-buffer-name` | rename, keeping shell-maker's override | |
+| `rename-buffer` | rename | since 1.0, agent-shell carries the viewport along and keeps the name across restarts and title changes |
 | `agent-shell-insert :text :submit :no-focus :shell-buffer` | send a prompt to an idle shell without showing it | submits whatever is typed at the prompt along with the text (see private access below) |
 | `agent-shell-busy-submit-default-function` | send a prompt to a shell in a turn | defcustom since 0.77.3; queue (default) or steer; never touches the prompt |
 | `agent-shell-steering-supported-p` | report whether a busy prompt was steered or queued | |
@@ -51,10 +53,9 @@ change supervision state.  `idle` is not used (see section 3a).
 | Access | Why unavoidable | Failure mode |
 |--------|-----------------|--------------|
 | `agent-shell--state` (buffer-local) | required argument of the public `agent-shell-get-model-name` | model column shows nothing |
-| `(:session :title)` in that state | no public title accessor; the `session-title-changed` event only reports changes after we subscribe | title column is empty |
 | `(:client :process)` in that state | no event reports the agent process exiting while idle | an exited agent is shown as ready |
 | `agent-shell-viewport--shell-buffer` | the public `agent-shell-shell-buffer` falls back to some shell of the current project (calling `agent-shell-cwd-function`) when a viewport has no shell; this runs from window-change hooks | visiting a viewport does not acknowledge its shell |
-| `agent-shell--version` | MELPA's date-based versions satisfy any `Package-Requires` minimum, and no 0.96-only public API exists to probe | the load-time version warning is shown (or not) wrongly; nothing else depends on it |
+| `agent-shell--version` | MELPA's date-based versions satisfy any `Package-Requires` minimum, and no 1.0-only public API exists to probe | the load-time version warning is shown (or not) wrongly; nothing else depends on it |
 | `agent-shell-viewport--buffer` | no public way to find or create the viewport of a given shell; `agent-shell-shell-buffer` goes the other way | with `agent-shell-prefer-viewport-interaction`, sessions are shown through their shells |
 | `agent-shell--start`, `agent-shell--display-viewport-when-ready` | `agent-shell-start` always shows the shell; agent-shell's own viewport start (`agent-shell--dwim`) also inserts the current buffer's region or file | a new agent is shown through its shell |
 | `agent-shell--auto-preferred-config` | `agent-shell-select-config` always shows the picker, with `agent-shell-preferred-agent-config` only as its default; agent-shell's own start commands consult this first, and resolving the preference by hand would copy its formats (`id`, `(auto . id)`, `(preselect . id)`, a full config) and the lookup in `agent-shell-agent-configs` | the picker is shown, preferred agent preselected |
@@ -100,6 +101,14 @@ so nothing can be typed between the check and the submission:
   `agent-shell-status` plus our own event-derived bookkeeping covers
   the same needs.  (`agent-shell--start` is used, only to start a shell
   showing its viewport; see above.)
+- agent-shell 1.0's own front ends, each a subset of the deck's:
+  `agent-shell-list-buffers` (a flat list of shells, without project
+  groups, attention, notifications or commands acting on several),
+  `agent-shell-new-worktree-shell` (a random branch from the current
+  commit, with no removal) and `agent-shell-switch-buffer` (no routing
+  to workspace tabs).  `agent-shell-rename-session` renames the
+  session's title through the agent, only for agents supporting it;
+  the deck's rename names the buffer, for any agent.
 - `agent-shell-last-activity-time`: counts every notification, so it
   cannot say how long a session has waited.  The time a session entered
   its state is tracked from state-changing events instead.
@@ -161,9 +170,9 @@ exit status in that error), then exits; the exit keeps that failure as
 its reason.  An idle agent's exit has none.
 
 Known limitations:
-- `input` needs elicitation, which agent-shell 0.96.1 keeps behind the
-  internal flag `agent-shell-elicitation--experimental-feature-enabled`
-  (off by default).  Without it, agents ask in prose or via permission.
+- `input` needs the agent to ask through an elicitation form, which
+  agent-shell 1.0 renders for every agent.  Questions in prose are
+  `unread`.
 - An agent that answers a cancellation with an error instead of the
   `cancelled` stop reason is shown as `failed`.
 - The "Since" column is the time a session entered its state.  It is an
@@ -383,16 +392,15 @@ zero-delay timer after relevant events, passing fresh session snapshots.
 ## 7. Requirements
 
 Emacs 30.1 (for `tabulated-list-groups` and `sort` with keyword
-arguments), agent-shell 0.96.1.  No other
+arguments), agent-shell 1.0.10.  No other
 dependencies; Magit is used when present (`magit-status-setup-buffer`),
 `vc-dir` otherwise.
 
 ## 8. Tested versions and coverage
 
-Tested with GNU Emacs 31.1 and agent-shell 0.96.1 (acp 0.18.2,
-shell-maker 0.98.2, both from upstream checkouts and from MELPA packages
-20261113, 20261021 and 20261029), git 2.56.  Emacs 30.1 is the declared
-minimum but was not available for testing; in particular, tab
+Tested with GNU Emacs 31.1 and agent-shell 1.0.10 (acp 0.21.1,
+shell-maker 0.98.5, from upstream checkouts), git 2.56.  Emacs 30.1 is
+the declared minimum but was not available for testing; in particular, tab
 parameters (which mark workspace tabs) are known to survive tab
 switches, renames and `tab-bar-undo-close-tab` on 31.1 only.
 

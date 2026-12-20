@@ -11,7 +11,7 @@ the dashboard's and the command map's keys reach into every file.
 
 MELPA versions agent-shell by date, which `Package-Requires` cannot
 check, so agent-shell-deck warns at load time if agent-shell is older
-than 0.96.1.
+than 1.0.10.
 
 `agent-shell-deck-mode` tracks sessions from the moment it is enabled.
 The dashboard and the workspace enable it too, but turns that finished
@@ -90,9 +90,11 @@ those needing you.
 
 **Columns**: State, Session, Title (or the failure), Branch (`⑂`: a
 linked worktree), Agent, Model and Since (the last state change).
-agent-shell's default names, like `Claude Agent @ my-project<2>`, show
-as `Claude<2>` when the heading names that project.  The title takes
-the remaining width.  In narrow windows Agent, Model, Since and Branch
+agent-shell's names, like `Claude @ my-project: Fix flaky tests` or
+`Claude Agent @ my-project<2>`, show as `Claude` and `Claude<2>` when
+the heading names that project; under another heading (a linked
+worktree, say) only the title is dropped, as the Title column has it.
+The title takes the remaining width.  In narrow windows Agent, Model, Since and Branch
 are dropped in that order, then the compact layout of the sidebar is
 used.  Changes that resize no window, such as text scaling, apply at
 the next update or `g`.
@@ -272,8 +274,8 @@ set `agent-shell-deck-mode-line` to nil and use
 
 ## Limitations
 
-- `question` needs agent-shell's elicitation support, still
-  experimental in 0.96.1.  Questions asked in prose show as `review`.
+- Questions asked in prose, not as an elicitation form, show as
+  `review`.
 - An agent answering a cancellation with an error shows as `failed`.
 - Only live sessions are listed; resume closed ones with `C`.
 - The model and title columns, exit detection, viewports, the

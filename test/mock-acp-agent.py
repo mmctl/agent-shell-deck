@@ -11,6 +11,8 @@ selects the behavior:
   "delay"       end the turn by itself after half a second
   "refuse"      end the turn with stop reason "refusal"
   anything else stream one chunk and end the turn
+
+With --fail-new, session/new is answered with a JSON-RPC error.
 """
 
 import json
@@ -104,6 +106,8 @@ def handle(message):
         respond(request_id, {"protocolVersion": 1,
                              "agentCapabilities": {"loadSession": False},
                              "authMethods": []})
+    elif method == "session/new" and "--fail-new" in sys.argv:
+        respond(request_id, error={"code": -32000, "message": "mock session refused"})
     elif method == "session/new":
         respond(request_id, {"sessionId": SESSION_ID,
                              "models": {"currentModelId": "mock-model",

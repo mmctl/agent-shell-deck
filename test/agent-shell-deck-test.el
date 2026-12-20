@@ -915,11 +915,22 @@ the warning texts reported."
     (should (equal (funcall label "claude-agent @ my-project<3>" "my-project") "claude<3>"))
     (should (equal (funcall label "claude-agent @ my-project" "my-project") "claude"))
     (should (equal (funcall label "invoice export" "x") "invoice export"))
-    (should (equal (funcall label "Agent @ x" "x") "Agent @ x"))
+    ;; agent-shell's default format: the session title follows the
+    ;; project, and is shown in its own column.
+    (should (equal (funcall label "Claude @ agent-shell-deck" "agent-shell-deck") "Claude"))
+    (should (equal (funcall label "Claude @ my-project<2>" "my-project") "Claude<2>"))
+    (should (equal (funcall label "Claude Code @ my project: Fix flaky tests" "my project")
+                   "Claude Code"))
+    (should (equal (funcall label "Claude @ proj: Fix: the parser<2>" "proj") "Claude<2>"))
+    (should (equal (funcall label "Agent @ x" "x") "Agent"))
     ;; The name says more than the heading: agent-shell named the
     ;; project otherwise (projectile, a worktree), or there is none.
+    ;; Only a title is dropped.
     (should (equal (funcall label "Claude Agent @ api" "item") "Claude Agent @ api"))
     (should (equal (funcall label "Claude Agent @ topic<2>" "repo") "Claude Agent @ topic<2>"))
+    (should (equal (funcall label "Claude @ topic: Fix flaky tests" "repo") "Claude @ topic"))
+    (should (equal (funcall label "Claude @ topic: Fix flaky tests<2>" "repo") "Claude @ topic<2>"))
+    (should (equal (funcall label "Claude @ tmp: Fix flaky tests" nil) "Claude @ tmp"))
     (should (equal (funcall label "Claude Agent @ tmp" nil) "Claude Agent @ tmp"))))
 
 ;;;; Locations
@@ -2100,14 +2111,14 @@ and :send-error makes it signal that reason instead."
   (let ((warnings nil))
     (cl-letf (((symbol-function 'display-warning)
                (lambda (_type message &rest _) (push message warnings))))
-      (let ((agent-shell--version "0.96.1"))
+      (let ((agent-shell--version "1.0.10"))
         (should (agent-shell-deck-compat-check-version)))
-      (let ((agent-shell--version "0.100.0"))
+      (let ((agent-shell--version "1.0.100"))
         (should (agent-shell-deck-compat-check-version)))
       (should-not warnings)
-      (let ((agent-shell--version "0.86.1"))
+      (let ((agent-shell--version "1.0.9"))
         (should-not (agent-shell-deck-compat-check-version)))
-      (should (string-match-p "needs agent-shell 0.96.1 or newer, but 0.86.1" (car warnings))))))
+      (should (string-match-p "needs agent-shell 1.0.10 or newer, but 1.0.9" (car warnings))))))
 
 (ert-deftest agent-shell-deck-test-location-cache-pruned ()
   (agent-shell-deck-test--with-fake

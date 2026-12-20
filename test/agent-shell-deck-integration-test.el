@@ -24,8 +24,8 @@
                     (file-name-directory (or load-file-name buffer-file-name)))
   "Path of the mock ACP agent.")
 
-(defun agent-shell-deck-test--mock-config ()
-  "Return an agent-shell config running the mock agent."
+(defun agent-shell-deck-test--mock-config (&rest flags)
+  "Return an agent-shell config running the mock agent with FLAGS."
   (agent-shell-make-agent-config
    :identifier 'mock
    :mode-line-name "Mock"
@@ -34,7 +34,7 @@
    :shell-prompt-regexp "Mock> "
    :client-maker (lambda (buffer)
                    (acp-make-client :command "python3"
-                                    :command-params (list agent-shell-deck-test--mock-agent)
+                                    :command-params (cons agent-shell-deck-test--mock-agent flags)
                                     :context-buffer buffer))))
 
 (defun agent-shell-deck-test--wait (predicate &optional timeout)
@@ -330,15 +330,49 @@ picker was shown, which answers with its default."
         (kill-buffer viewport)
         (kill-buffer orphan)))))
 
+(ert-deftest agent-shell-deck-integration-session-refused-shows-reason ()
+  ;; agent-shell fails a shell whose session cannot be created and shuts
+  ;; its agent down; the deck shows it exited, with the agent's error.
+  (skip-unless (executable-find "python3"))
+  (let* ((agent-shell-deck-notifiers nil)
+         (agent-shell-inhibit-system-sleep nil)
+         (agent-shell-show-welcome-message nil)
+         (agent-shell-transcript-file-path-function nil)
+         (shell-maker-prompt-before-killing-buffer nil)
+         (directory (make-temp-file "deck-test-" t))
+         (shell nil))
+    (unwind-protect
+        (progn
+          (agent-shell-deck-mode 1)
+          (setq shell (agent-shell-deck-compat-start
+                       :directory directory
+                       :config (agent-shell-deck-test--mock-config "--fail-new")))
+          (switch-to-buffer (get-buffer-create "*deck-test-other*"))
+          (agent-shell-deck-test--wait
+           (lambda () (eq (agent-shell-deck-test--state shell) 'exited)))
+          (let ((session (agent-shell-deck-session shell)))
+            (should (eq (agent-shell-deck-session-mark session) 'failed))
+            (should (equal (agent-shell-deck-session-detail session) "mock session refused"))))
+      (when (buffer-live-p shell)
+        (let ((kill-buffer-query-functions nil))
+          (kill-buffer shell)))
+      (agent-shell-deck-mode -1)
+      (delete-directory directory t))))
+
 (ert-deftest agent-shell-deck-integration-reload-tracks-new-buffer ()
   (agent-shell-deck-test--with-shell shell
     (agent-shell-deck-test--submit shell "hello")
     (agent-shell-deck-test--wait
      (lambda () (eq (agent-shell-deck-test--state shell) 'unread)))
-    (let ((name (buffer-name shell)))
+    ;; The restarted shell gets its base name back, without the title
+    ;; the first turn gave it, so find it by directory.
+    (let ((old shell))
       (agent-shell-deck-reload (list shell))
-      (should-not (buffer-live-p shell))
-      (let ((new (get-buffer name)))
+      (should-not (buffer-live-p old))
+      (let ((new (seq-find (lambda (buffer)
+                             (equal (buffer-local-value 'default-directory buffer)
+                                    (file-name-as-directory directory)))
+                           (agent-shell-deck-compat-buffers))))
         (should (agent-shell-deck-compat-shell-p new))
         (should (buffer-local-value 'agent-shell-deck--token new))
         (setq shell new)

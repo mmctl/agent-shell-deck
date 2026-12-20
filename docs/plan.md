@@ -9,7 +9,7 @@ tracks the plan and its status.  Keep it current when the plan changes.
 |---|----------|
 | 1 | Package name `agent-shell-deck`, prefix `agent-shell-deck-` |
 | 2 | Requires Emacs 30.1 (`tabulated-list-groups`) |
-| 3 | Targets current agent-shell (0.96.1); no fallbacks for older releases |
+| 3 | Targets current agent-shell (1.0.10); no fallbacks for older releases |
 | 4 | Agent process exit detected with `add-function` on that process's sentinel |
 | 5 | Worktree location customizable; default is a sibling directory `<repo>-worktrees/<branch>` |
 | 6 | No buffer isolation in the workspace tab; sidebar is a side window |

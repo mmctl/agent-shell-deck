@@ -45,6 +45,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Requires agent-shell 1.0.10.  Its session-titled buffer names
+  (`Claude @ proj: Fix tests`) show as the agent name in the Session
+  column, the title staying in its own column.  Renaming leaves the
+  viewport to agent-shell, which now renames it along.
 - Sessions are grouped by the project project.el finds, instead of by
   Git repository first.  A backend in `project-find-functions` that
   claims a directory containing repositories now groups them together,

@@ -183,21 +183,25 @@ Absolute times stay correct between redraws, unlike ages."
 
 (defun agent-shell-deck-dashboard--label (session)
   "Return the short name of SESSION.
-agent-shell's default buffer names, \"<Agent> Agent @ <project>\" and
-its kebab-case variant, repeat the project of the group heading, so
-only the agent name and any <N> suffix are kept.  A name whose project
+agent-shell's buffer names, \"<Agent> @ <project>: <title>\" by default,
+\"<Agent> Agent @ <project>\" and its kebab-case variant otherwise,
+repeat the project of the group heading and the title column, so only
+the agent name and any <N> suffix are kept.  A name whose project
 differs from the heading's, as agent-shell may name it after projectile
-or a linked worktree, is kept whole, as are other names, such as ones
-given with `agent-shell-deck-rename'."
+or a linked worktree, loses only its title.  Other names, such as ones
+given with `agent-shell-deck-rename', are kept whole."
   (let ((name (agent-shell-deck-session-name session))
         (project (agent-shell-deck-location-name (agent-shell-deck-session-location session))))
     (propertize
-     (if (and project
-              (string-match (concat "\\`\\(.+?\\)\\(?: Agent\\|-agent\\) @ "
-                                    (regexp-quote project) "\\(<[0-9]+>\\)?\\'")
-                            name))
-         (concat (match-string 1 name) (match-string 2 name))
-       name)
+     (cond
+      ((and project
+            (string-match (concat "\\`\\(.+?\\)\\(?: Agent\\|-agent\\)? @ "
+                                  (regexp-quote project) "\\(?:: .*?\\)?\\(<[0-9]+>\\)?\\'")
+                          name))
+       (concat (match-string 1 name) (match-string 2 name)))
+      ((string-match "\\`\\(.+? @ [^:]+?\\): .*?\\(<[0-9]+>\\)?\\'" name)
+       (concat (match-string 1 name) (match-string 2 name)))
+      (t name))
      'help-echo (format "%s\n%s" name (abbreviate-file-name
                                        (agent-shell-deck-session-directory session))))))
 

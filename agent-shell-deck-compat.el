@@ -27,12 +27,11 @@
 ;; this file.  The rest of the package never touches agent-shell symbols,
 ;; so an upstream change is absorbed here.
 ;;
-;; Private upstream definitions are used in exactly ten places, each
+;; Private upstream definitions are used in exactly nine places, each
 ;; marked "PRIVATE" below and explained in docs/architecture.md:
 ;;
 ;; - `agent-shell--state' as the argument `agent-shell-get-model-name'
 ;;   requires;
-;; - the session title stored in that state;
 ;; - the agent process stored in that state's ACP client;
 ;; - `agent-shell-viewport--shell-buffer', to map a viewport to its shell;
 ;; - `agent-shell--version', for the load-time version check;
@@ -66,7 +65,7 @@
 ;; Package-Requires, so compare upstream's own version string.  PRIVATE:
 ;; `agent-shell--version' is the only place the real version is recorded;
 ;; it is read once, here, and only to warn.
-(defconst agent-shell-deck-compat-minimum-version "0.96.1"
+(defconst agent-shell-deck-compat-minimum-version "1.0.10"
   "Oldest agent-shell version agent-shell-deck is tested with.")
 
 (defun agent-shell-deck-compat-check-version ()
@@ -136,12 +135,9 @@ PRIVATE: `agent-shell--state' is internal to agent-shell."
     (and (listp state) state)))
 
 (defun agent-shell-deck-compat-title (buffer)
-  "Return the session title of shell BUFFER, or nil.
-PRIVATE: no public accessor exists; `session-title-changed' events only
-report later changes."
+  "Return the session title of shell BUFFER, or nil."
   (ignore-errors
-    (let ((title (map-nested-elt (agent-shell-deck-compat--state buffer)
-                                 '(:session :title))))
+    (let ((title (agent-shell-session-title :shell-buffer buffer)))
       (and (stringp title) (not (string-empty-p title)) title))))
 
 (defun agent-shell-deck-compat-model (buffer)
@@ -272,16 +268,10 @@ directory; agent-shell asks first if the agent is busy."
 
 (defun agent-shell-deck-compat-rename (buffer name)
   "Rename shell BUFFER to NAME, uniquified if taken.
-Goes through shell-maker so the shell keeps the name across restarts.
-A viewport of BUFFER is renamed along: agent-shell finds it by name."
-  (let ((old-name (buffer-name buffer))
-        (viewport (agent-shell-deck-compat-viewport buffer)))
-    (shell-maker-set-buffer-name buffer name)
-    (when viewport
-      (with-current-buffer viewport
-        (rename-buffer (concat (buffer-name buffer)
-                               (string-remove-prefix old-name (buffer-name viewport)))
-                       t)))))
+agent-shell renames the shell's viewport along and keeps NAME across
+restarts and session title changes."
+  (with-current-buffer buffer
+    (rename-buffer name t)))
 
 (defun agent-shell-deck-compat-draft (buffer)
   "Return the text typed but not submitted at the prompt of shell BUFFER.

@@ -5,7 +5,7 @@
 ;; Author: Matthias Meijers <kernel@mmeijers.com>
 ;; URL: https://github.com/mmctl/agent-shell-deck
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "30.1") (agent-shell "0.96.1"))
+;; Package-Requires: ((emacs "30.1") (agent-shell "1.0.10"))
 ;; Keywords: tools, convenience, processes
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 

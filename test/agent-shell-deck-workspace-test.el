@@ -214,6 +214,33 @@
         (should (equal (agent-shell-deck-test--main-buffers) (list a b)))
         (should (eq (window-buffer) a))))))
 
+(ert-deftest agent-shell-deck-workspace-test-add-from-shell-reads ()
+  ;; Outside a list, the current shell is already shown, so the command
+  ;; reads a session instead, offering only those not shown yet.
+  (agent-shell-deck-test--with-workspace
+    (let ((a (agent-shell-deck-test--shell "a"))
+          (c (agent-shell-deck-test--shell "c"))
+          offered)
+      (agent-shell-deck-test--shell "b")
+      (agent-shell-deck-workspace)
+      (agent-shell-deck-workspace-tile (list a))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt collection &rest _)
+                   (setq offered (all-completions "" collection))
+                   "c")))
+        (call-interactively #'agent-shell-deck-workspace-add))
+      (should (equal (sort offered #'string<) '("b" "c")))
+      (should (equal (agent-shell-deck-test--main-buffers) (list a c)))
+      (should (eq (window-buffer) c)))))
+
+(ert-deftest agent-shell-deck-workspace-test-add-all-shown ()
+  (agent-shell-deck-test--with-workspace
+    (let ((a (agent-shell-deck-test--shell "a")))
+      (agent-shell-deck-workspace)
+      (agent-shell-deck-workspace-tile (list a))
+      (should-error (call-interactively #'agent-shell-deck-workspace-add)
+                    :type 'user-error))))
+
 (ert-deftest agent-shell-deck-workspace-test-reopen-restores-sidebar ()
   ;; `tab-bar-undo-close-tab' brings a workspace tab back without the
   ;; sidebar its close killed; the workspace command restores it there

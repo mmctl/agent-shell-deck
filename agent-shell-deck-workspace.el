@@ -584,8 +584,21 @@ The main area is replaced; the sidebar, and other side windows with the
   "Show session BUFFER in an extra window of the main area.
 The main area is re-tiled with the sessions it already shows, through
 their shells or viewports, plus BUFFER.  If the main area already
-shows BUFFER, or its viewport, select that window."
-  (interactive (list (agent-shell-deck--session-dwim "Add session: ")))
+shows BUFFER, or its viewport, select that window.
+
+Interactively, in a session list, add the session at point; elsewhere,
+read one of the sessions the main area does not show."
+  (interactive
+   (list (if agent-shell-deck-session-at-point-function
+             (agent-shell-deck--session-dwim "Add session: ")
+           ;; The current shell, the obvious default, is already shown.
+           (let ((shown (mapcar (lambda (w) (agent-shell-deck-compat-shell-for-buffer
+                                             (window-buffer w)))
+                                (agent-shell-deck-workspace--main-windows))))
+             (agent-shell-deck-read-session
+              "Add session: "
+              (lambda (session)
+                (not (memq (agent-shell-deck-session-buffer session) shown))))))))
   (let* ((windows (agent-shell-deck-workspace--main-windows))
          (shells (mapcar (lambda (w) (agent-shell-deck-compat-shell-for-buffer
                                       (window-buffer w)))

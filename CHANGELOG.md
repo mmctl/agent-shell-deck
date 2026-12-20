@@ -48,6 +48,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Outside a session list, `agent-shell-deck-workspace-add` reads a
+  session the main area does not show, instead of selecting the current
+  shell, which is already shown.
 - Requires agent-shell 1.0.10.  Its session-titled buffer names
   (`Claude @ proj: Fix tests`) show as the agent name in the Session
   column, the title staying in its own column.  Renaming leaves the

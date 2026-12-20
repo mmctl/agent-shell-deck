@@ -1090,6 +1090,15 @@ point, else the current project root, else `default-directory'."
         (project-root project))
       default-directory))
 
+(defun agent-shell-deck--read-directory (prompt)
+  "Read a directory to start an agent in, asking with PROMPT.
+Offer the known projects through `project-prompter', defaulting to the
+project of `agent-shell-deck--default-directory'; the prompter also
+reads any other directory, starting from that one."
+  (let ((default-directory (file-name-as-directory
+                            (expand-file-name (agent-shell-deck--default-directory)))))
+    (funcall project-prompter prompt)))
+
 ;;;; Commands
 
 (defun agent-shell-deck--show (buffer)
@@ -1127,11 +1136,11 @@ Return the new shell buffer."
 ;;;###autoload
 (defun agent-shell-deck-new (directory config)
   "Start a new agent session with CONFIG in DIRECTORY.
-Interactively, read the directory (defaulting to the project of the
-session at point or of the current buffer) and the agent."
+Interactively, read the directory among the known projects (defaulting
+to the project of the session at point or of the current buffer) and
+the agent."
   (interactive
-   (list (read-directory-name "Start agent in: " (agent-shell-deck--default-directory)
-                              nil t)
+   (list (agent-shell-deck--read-directory "Start agent in")
          (agent-shell-deck-compat-select-config "Agent: ")))
   (agent-shell-deck--start directory config nil))
 
@@ -1141,8 +1150,7 @@ session at point or of the current buffer) and the agent."
 The agent lists its saved sessions for DIRECTORY and asks which one to
 resume, if it supports that; otherwise a new session starts."
   (interactive
-   (list (read-directory-name "Resume agent session in: "
-                              (agent-shell-deck--default-directory) nil t)
+   (list (agent-shell-deck--read-directory "Resume agent session in")
          (agent-shell-deck-compat-select-config "Agent: ")))
   (agent-shell-deck--start directory config t))
 

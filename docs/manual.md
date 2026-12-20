@@ -28,13 +28,16 @@ recomputes everything, including the cached project of each directory.
 | `w` | `agent-shell-deck-workspace` | Switch to the workspace tab, or back |
 | `j` | `agent-shell-deck-next` | Visit the next session needing you (repeat to cycle) |
 | `v` | `agent-shell-deck-visit` | Visit a session, read with completion |
-| `n` | `agent-shell-deck-new` | Start an agent in a directory |
+| `n` | `agent-shell-deck-new` | Start an agent in a project or directory |
 | `r` | `agent-shell-deck-resume` | Start an agent, resuming an earlier session |
 | `t` | `agent-shell-deck-worktree-new` | Create a worktree and start an agent in it |
 | `p` | `agent-shell-deck-workspace-project` | Switch to the current project's workspace tab, or back |
 | `q` | `agent-shell-deck-workspace-close` | Close the current workspace tab, else this frame's "Agents" tab |
 
-Commands that start an agent ask which one, unless agent-shell's
+Commands that start an agent ask where, offering the known projects
+through `project-prompter` (`C-x p p`'s question), with the project at
+point or of the current buffer as the default; its `... (choose a dir)`
+reads any directory.  They then ask which agent, unless agent-shell's
 `agent-shell-preferred-agent-config` names one, as in
 `(setopt agent-shell-preferred-agent-config 'claude-code)`.  Set to
 `'(preselect . claude-code)`, it is only the default of the question.
@@ -51,7 +54,7 @@ point.
 |---|---|
 | `RET` | Visit the session |
 | `o` / `C-o` | Show it in another window and select it (in its project's workspace tab, if any) / keep point here (in this tab) |
-| `c` / `C` | New session / resume an earlier one, in the project at point |
+| `c` / `C` | New session / resume an earlier one, by default in the project at point |
 | `r` | Rename |
 | `R` | Restart and resume the conversations (*targets*; `C-u R`: start fresh); losing a conversation is confirmed.  Of several, working sessions are skipped |
 | `i` | Interrupt (*targets*); pending permission requests are cancelled |

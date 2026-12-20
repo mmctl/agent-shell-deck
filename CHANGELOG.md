@@ -49,6 +49,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`Claude @ proj: Fix tests`) show as the agent name in the Session
   column, the title staying in its own column.  Renaming leaves the
   viewport to agent-shell, which now renames it along.
+- Starting an agent (`c`, `C`, `agent-shell-deck-new`,
+  `agent-shell-deck-resume`) offers the known projects through
+  `project-prompter`, defaulting to the project at point, instead of
+  reading a directory name.
 - Sessions are grouped by the project project.el finds, instead of by
   Git repository first.  A backend in `project-find-functions` that
   claims a directory containing repositories now groups them together,

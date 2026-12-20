@@ -2092,6 +2092,43 @@ and :send-error makes it signal that reason instead."
     (should (equal (agent-shell-deck--default-directory)
                    (file-name-as-directory (expand-file-name "billing-service" dir))))))
 
+(defun agent-shell-deck-test--start-reading (key answer)
+  "Run KEY in the current buffer, answering the project question with ANSWER.
+Return (CHOICES DEFAULT STARTED): the projects offered, the default and
+the directory an agent was started in."
+  (let ((offered nil)
+        (started nil))
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (_prompt table &optional _pred _require _initial _hist def &rest _)
+                 (setq offered (list (all-completions "" table) def))
+                 answer))
+              ((symbol-function 'agent-shell-deck-compat-select-config) (lambda (_) 'config))
+              ((symbol-function 'agent-shell-deck-compat-start)
+               (cl-function (lambda (&key directory &allow-other-keys)
+                              (setq started directory)
+                              nil))))
+      (call-interactively (key-binding key)))
+    (append offered (list started))))
+
+(ert-deftest agent-shell-deck-test-new-session-offers-known-projects ()
+  ;; Another project is a completion away, the one at point a RET away.
+  (agent-shell-deck-test--with-fleet-dashboard
+    (let* ((billing (file-name-as-directory (expand-file-name "billing-service" dir)))
+           (deck (file-name-as-directory (expand-file-name "agent-shell-deck" dir)))
+           (project-list-file (expand-file-name "projects.eld" dir))
+           (project--list nil)
+           (project-prompter #'project-prompt-project-dir))
+      (project-remember-project (project-current nil billing))
+      (project-remember-project (project-current nil deck))
+      (dolist (key '("c" "C"))
+        (agent-shell-deck-test--goto "billing-service (")
+        (pcase-let ((`(,choices ,default ,started)
+                     (agent-shell-deck-test--start-reading key deck)))
+          (should (member deck choices))
+          (should (member billing choices))
+          (should (equal default billing))
+          (should (equal started deck)))))))
+
 (ert-deftest agent-shell-deck-test-sort-keeps-compact-header-off ()
   (agent-shell-deck-test--with-fleet-dashboard
     (agent-shell-deck-test--render dashboard 40)

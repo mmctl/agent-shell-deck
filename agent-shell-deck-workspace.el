@@ -477,6 +477,7 @@ workspace tab for its scope, however that tab is closed."
                  (user-error "No agent workspace in this frame"))))
     (tab-bar-close-tab (1+ (seq-position (funcall tab-bar-tabs-function) tab)))))
 
+;;;###autoload
 (defun agent-shell-deck-workspace-toggle-sidebar ()
   "Show or hide the sidebar in the workspace."
   (interactive)
@@ -541,6 +542,7 @@ DIRECTION is `right' or `below'.  Return the windows in order."
       (user-error "Cannot tile %d sessions in a %dx%d area"
                   count (window-total-width area) (window-total-height area)))))
 
+;;;###autoload
 (defun agent-shell-deck-workspace-tile (buffers)
   "Show BUFFERS side by side in the main area of the selected frame.
 Interactively, with a numeric prefix argument N, tile the N most urgent
@@ -580,6 +582,7 @@ The main area is replaced; the sidebar, and other side windows with the
       (agent-shell-deck-workspace--grid window views)
       (select-window (get-buffer-window (car views))))))
 
+;;;###autoload
 (defun agent-shell-deck-workspace-add (buffer)
   "Show session BUFFER in an extra window of the main area.
 The main area is re-tiled with the sessions it already shows, through

@@ -33,6 +33,9 @@ recomputes everything, including the cached project of each directory.
 | `t` | `agent-shell-deck-worktree-new` | Create a worktree and start an agent in it |
 | `p` | `agent-shell-deck-workspace-project` | Switch to the current project's workspace tab, or back |
 | `q` | `agent-shell-deck-workspace-close` | Close the current workspace tab, else this frame's "Agents" tab |
+| `T` | `agent-shell-deck-workspace-tile` | Tile sessions read with completion in the main area (`C-u N`: the N most urgent) |
+| `+` | `agent-shell-deck-workspace-add` | Add a session not shown yet to the tiled ones |
+| `TAB` | `agent-shell-deck-workspace-toggle-sidebar` | Show or hide the workspace sidebar |
 
 Commands that start an agent ask where, offering the known projects
 through `project-prompter` (`C-x p p`'s question), with the project at
@@ -197,8 +200,8 @@ Sidebar keys, besides the dashboard's:
 | `T` | Tile the *targets* (`C-u N T`: the N most urgent sessions) |
 | `+` | Add the session at point to the tiled ones |
 
-Also: `agent-shell-deck-workspace-close`,
-`agent-shell-deck-workspace-toggle-sidebar`.  Workspace tabs may be
+`T`, `+` and toggling the sidebar are also in the command map, for use
+from a shell; there, `T` and `+` read the sessions.  Workspace tabs may be
 renamed.  A workspace tab brought back with `tab-bar-undo-close-tab`
 has no sidebar; the workspace command restores it.
 

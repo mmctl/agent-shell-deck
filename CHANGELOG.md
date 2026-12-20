@@ -7,6 +7,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Tiling (`T`), adding a session (`+`) and toggling the workspace
+  sidebar (`TAB`) in `agent-shell-deck-command-map`, for use from a
+  shell.
 - With agent-shell's `agent-shell-prefer-viewport-interaction`, sessions
   are shown through their viewports wherever the deck shows a session
   (visit, peek, tile, add, a new workspace, starting an agent), which

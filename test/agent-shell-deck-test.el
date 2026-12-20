@@ -1746,6 +1746,23 @@ Read from the header string `tabulated-list' builds, as
           (should (eq (key-binding "}") #'undefined)))
       (kill-buffer dashboard))))
 
+(ert-deftest agent-shell-deck-test-dashboard-refit-spares-replacing-buffer ()
+  ;; Since Emacs 31 a buffer's own `window-buffer-change-functions' also
+  ;; run for the window it was just removed from, which then shows
+  ;; another buffer.  The dashboard must not be printed into that one:
+  ;; replacing the dashboard with a new shell erased the shell's prompt.
+  (let ((dashboard (agent-shell-deck-dashboard-buffer " *deck-test-dashboard*"))
+        (other (get-buffer-create " *deck-test-other*")))
+    (unwind-protect
+        (save-window-excursion
+          (with-current-buffer other (insert "shell output"))
+          (set-window-buffer (selected-window) other)
+          (with-current-buffer dashboard
+            (agent-shell-deck-dashboard--refit (selected-window)))
+          (should (equal (with-current-buffer other (buffer-string)) "shell output")))
+      (kill-buffer dashboard)
+      (kill-buffer other))))
+
 ;;;; Marks, folding and bulk commands
 
 (defmacro agent-shell-deck-test--with-fleet-dashboard (&rest body)

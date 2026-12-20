@@ -360,11 +360,16 @@ window."
   "Redraw the dashboard in WINDOW if stale or the width it has to fit changed.
 Runs from window change hooks.  Width changes no hook reports, such as
 from line numbers or text scaling, are picked up at the next redraw."
-  (with-current-buffer (window-buffer window)
-    (when (or agent-shell-deck-dashboard--stale
-              (not (eql (agent-shell-deck-dashboard--window-width)
-                        agent-shell-deck-dashboard--width)))
-      (agent-shell-deck-dashboard--print))))
+  ;; Since Emacs 31, the hook also runs for the window a dashboard was
+  ;; just removed from, which shows another buffer by then.
+  (let ((buffer (window-buffer window)))
+    (when (provided-mode-derived-p (buffer-local-value 'major-mode buffer)
+                                   'agent-shell-deck-dashboard-mode)
+      (with-current-buffer buffer
+        (when (or agent-shell-deck-dashboard--stale
+                  (not (eql (agent-shell-deck-dashboard--window-width)
+                            agent-shell-deck-dashboard--width)))
+          (agent-shell-deck-dashboard--print))))))
 
 ;;;; Groups
 

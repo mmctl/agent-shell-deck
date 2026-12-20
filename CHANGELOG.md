@@ -98,6 +98,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A buffer replacing the dashboard or sidebar in a window is no longer
+  overwritten with the session list.  On Emacs 31, a new agent shown
+  where the dashboard was lost its prompt and never finished starting
+  ("No live prompt to render above").
 - Starting an agent uses `agent-shell-preferred-agent-config` without
   asking when it names an agent, as agent-shell does; only
   `(preselect . AGENT)` still asks.

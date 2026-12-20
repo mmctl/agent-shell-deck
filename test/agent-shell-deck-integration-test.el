@@ -84,6 +84,35 @@ Submitting displays the shell; a shell being looked at is not marked."
          (agent-shell-deck-mode -1)
          (delete-directory directory t)))))
 
+(defun agent-shell-deck-test--select-config (preference)
+  "Return (CONFIG . PROMPTED) from selecting a config with PREFERENCE.
+PREFERENCE is the value of `agent-shell-preferred-agent-config'; the
+mock agent is the only configured one.  PROMPTED is non-nil if the
+picker was shown, which answers with its default."
+  (let* ((agent-shell-agent-configs (list (agent-shell-deck-test--mock-config)))
+         (agent-shell-preferred-agent-config preference)
+         ;; The picker would render icons into the user's cache.
+         (agent-shell-show-config-icons nil)
+         (prompted nil)
+         (config (cl-letf (((symbol-function 'completing-read)
+                            (lambda (_prompt _table &optional _pred _require _initial _hist def
+                                             &rest _)
+                              (setq prompted t)
+                              (if (consp def) (car def) def))))
+                   (agent-shell-deck-compat-select-config "Agent: "))))
+    (cons config prompted)))
+
+(ert-deftest agent-shell-deck-integration-preferred-config-skips-picker ()
+  (pcase-dolist (preference '(mock (auto . mock)))
+    (pcase-let ((`(,config . ,prompted) (agent-shell-deck-test--select-config preference)))
+      (should (eq (map-elt config :identifier) 'mock))
+      (should-not prompted))))
+
+(ert-deftest agent-shell-deck-integration-preselected-config-prompts ()
+  (pcase-let ((`(,config . ,prompted) (agent-shell-deck-test--select-config '(preselect . mock))))
+    (should (eq (map-elt config :identifier) 'mock))
+    (should prompted)))
+
 (ert-deftest agent-shell-deck-integration-session-fields ()
   (agent-shell-deck-test--with-shell shell
     (let ((session (agent-shell-deck-session shell)))

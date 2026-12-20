@@ -34,6 +34,11 @@ recomputes everything, including the cached project of each directory.
 | `p` | `agent-shell-deck-workspace-project` | Switch to the current project's workspace tab, or back |
 | `q` | `agent-shell-deck-workspace-close` | Close the current workspace tab, else this frame's "Agents" tab |
 
+Commands that start an agent ask which one, unless agent-shell's
+`agent-shell-preferred-agent-config` names one, as in
+`(setopt agent-shell-preferred-agent-config 'claude-code)`.  Set to
+`'(preselect . claude-code)`, it is only the default of the question.
+
 ## Dashboard
 
 `M-x agent-shell-deck` opens `*Agent Deck*`.  `C-h m` lists its keys.

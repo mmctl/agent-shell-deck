@@ -27,7 +27,7 @@
 ;; this file.  The rest of the package never touches agent-shell symbols,
 ;; so an upstream change is absorbed here.
 ;;
-;; Private upstream definitions are used in exactly nine places, each
+;; Private upstream definitions are used in exactly ten places, each
 ;; marked "PRIVATE" below and explained in docs/architecture.md:
 ;;
 ;; - `agent-shell--state' as the argument `agent-shell-get-model-name'
@@ -39,7 +39,9 @@
 ;; - `agent-shell--prompt-input', to see unsent input before sending;
 ;; - `agent-shell-viewport--buffer', to find or create a shell's viewport;
 ;; - `agent-shell--start' and `agent-shell--display-viewport-when-ready',
-;;   to start a shell showing its viewport.
+;;   to start a shell showing its viewport;
+;; - `agent-shell--auto-preferred-config', to start the preferred agent
+;;   without the picker.
 ;;
 ;; Those uses fail soft: a structural change upstream yields nil, which
 ;; the UI shows as an empty column or an unacknowledged session, rather
@@ -323,8 +325,14 @@ be checked.  The check and the submission run without yielding."
         (_ (user-error "Unsent input at its prompt"))))))
 
 (defun agent-shell-deck-compat-select-config (prompt)
-  "Read an agent configuration with PROMPT."
-  (or (agent-shell-select-config :prompt prompt)
+  "Return the agent configuration to start, reading it with PROMPT.
+As agent-shell does, an `agent-shell-preferred-agent-config' set to an
+agent, not just to preselect one, is used without asking."
+  ;; PRIVATE: `agent-shell-select-config' only preselects the preferred
+  ;; agent; agent-shell's own commands consult this first.
+  (or (and (fboundp 'agent-shell--auto-preferred-config)
+           (agent-shell--auto-preferred-config))
+      (agent-shell-select-config :prompt prompt)
       (user-error "No agent configuration selected")))
 
 (defun agent-shell-deck-compat-viewport (buffer &optional create)
